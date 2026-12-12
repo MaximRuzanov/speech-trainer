@@ -599,7 +599,7 @@
       updateInfo();
     }
     $('paintReset').addEventListener('click', reset);
-    return { init: init, frame: frame, rerenderInfo: updateInfo };
+    return { init: init, frame: frame, rerenderInfo: updateInfo, resetIfDone: function () { if (done) reset(); } };
   })();
 
   bindSeg('targetSeg', function () { return settings.target; }, function (v) { settings.target = +v; saveSettings(); refreshTimerBtn(); });
