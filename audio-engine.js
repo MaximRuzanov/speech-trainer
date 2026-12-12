@@ -46,7 +46,8 @@
     this.mode = 'mic';
     this.ctx = null; this.stream = null; this.source = null; this.analyser = null; this.sink = null;
     this.fbuf = null; this.bbuf = null; this.useFloat = true; this.specF = null; this.specB = null;
-    this.graceMs = GRACE_MS; this.breathFilter = true;
+    this.graceMs = GRACE_MS; this.breathFilter = true; this.profile = 'breath';
+    this._quietMs = 1000; this._atk = null; this._lastOnset = null;
     this._onsetMs = 0; this._onsetLv = []; this._prevRawDb = -100; this._filteredUntil = 0; this._feat = { crest: 0, hf: 0, flat: 0, impulse: false };
     this.micOn = false;
     this.sensitivity = 60;
@@ -157,6 +158,8 @@
   };
   BreathEngine.prototype.setGraceMs = function (ms) { this.graceMs = clamp(+ms || 0, 0, 400); };
   BreathEngine.prototype.setBreathFilter = function (v) { this.breathFilter = !!v; };
+  /* 'breath' — только дыхание (отсев клавиш, гула); 'voice' — голос/гласные (отсев лишь коротких щелчков < 60 мс) */
+  BreathEngine.prototype.setProfile = function (p) { this.profile = p === 'voice' ? 'voice' : 'breath'; this.breathFilter = this.profile === 'breath'; this._onsetMs = 0; this._onsetLv = []; };
   BreathEngine.prototype.setManualHold = function (v) { this.manualHold = !!v; this._ensureLoop(); };
   BreathEngine.prototype.setSensitivity = function (s) {
     this.sensitivity = clamp(+s || 0, 0, 100);
@@ -210,7 +213,7 @@
     var rms = Math.sqrt(sum / n);
     // спектр: доля энергии выше 1 кГц и спектральная плоскость (300 Гц – 8 кГц)
     var hf = 0, flat = 0;
-    if (this.breathFilter && an.frequencyBinCount) {
+    if (an.frequencyBinCount) {
       var bins = an.frequencyBinCount, sr = (this.ctx && this.ctx.sampleRate) || 48000, hz = sr / 2 / bins;
       var spec = this.specF, j, p;
       if (this.useFloatSpec) an.getFloatFrequencyData(spec);
@@ -282,12 +285,31 @@
     var thrLevel = this.getThresholdLevel();
     var offLevel = manual ? thrLevel * 0.85 : dbToLevel(this.thresholdDb - HYST_DB);
     var interrupted = false;
+    // --- детектор атаки звука: мягкий (плавный рост) или твёрдый (скачок > 15 дБ за < 60 мс) ---
+    var onsetEvt = null;
+    if (!manual && !calibrating && this.micOn) {
+      var rawAbove = rawLevel > thrLevel;
+      if (!rawAbove) { this._quietMs += dt * 1000; if (this._quietMs > 150) this._atk = null; }
+      else {
+        if (!this._atk && this._quietMs >= 150) this._atk = { t0: now, base: Math.max(this._prevRawDb, DB_MIN - 6), max: rawDb, done: false };
+        this._quietMs = 0;
+      }
+      var A = this._atk;
+      if (A && !A.done) {
+        if (now - A.t0 <= 60) A.max = Math.max(A.max, rawDb);
+        if (now - A.t0 >= 90) {
+          A.done = true;
+          if (rawAbove) { var rise = A.max - A.base; onsetEvt = { hard: rise > 15, rise: rise, t: now }; this._lastOnset = onsetEvt; }
+        }
+      }
+    }
     var loud = calibrating ? false : this._level > (this._above || this._active ? offLevel : thrLevel);
     var impulsive = false;
-    if (!manual && feat && this.breathFilter && loud) {
-      var jump = rawDb - this._prevRawDb > JUMP_DB;
-      var spectralOk = feat.hf >= HF_MIN || (feat.flat >= FLAT_MIN && feat.hf >= HF_FLAT_MIN);
-      impulsive = feat.crest > CREST_MAX || jump;
+    var isB = this.profile === 'breath';
+    if (!manual && feat && loud) {
+      var jump = isB && rawDb - this._prevRawDb > JUMP_DB;
+      var spectralOk = !isB || feat.hf >= HF_MIN || (feat.flat >= FLAT_MIN && feat.hf >= HF_FLAT_MIN);
+      impulsive = feat.crest > (isB ? CREST_MAX : 7.5) || jump;
       if (!this._active) {
         // начало выдоха: нужна непрерывная «воздушная» полоса ≥ ONSET_MS без импульсов
         if (!impulsive && spectralOk) { this._onsetMs += dt * 1000; this._onsetLv.push(this._level); if (this._onsetLv.length > 30) this._onsetLv.shift(); }
@@ -298,14 +320,14 @@
           var vv = 0; for (q = 0; q < this._onsetLv.length; q++) vv += (this._onsetLv[q] - mm) * (this._onsetLv[q] - mm);
           cvOk = mm > 0 && Math.sqrt(vv / this._onsetLv.length) / mm < ONSET_CV_MAX;
         }
-        loud = this._onsetMs >= ONSET_MS && cvOk;
+        loud = this._onsetMs >= (isB ? ONSET_MS : 60) && (cvOk || !isB);
       } else {
         // во время выдоха единичный «пик» не прерывает его; громкость и спектр — да
         // мгновенно: сырой уровень кадра упал ниже порога выключения → выдох прерван в этом же кадре
         loud = loud && rawLevel > offLevel && (spectralOk || !impulsive);
       }
     } else if (!loud) {
-      if (this._onsetMs > 0 && this._onsetMs < ONSET_MS && !this._active) this._filteredUntil = now + 900; // короткий всплеск — не выдох
+      if (this._onsetMs > 0 && this._onsetMs < (this.profile === 'breath' ? ONSET_MS : 60) && !this._active) this._filteredUntil = now + 900; // короткий всплеск — не выдох
       this._onsetMs = 0; this._onsetLv = [];
     }
     this._prevRawDb = rawDb;
@@ -346,6 +368,8 @@
     metrics.calibrating = calibrating;
     metrics.transientFiltered = !act && now < this._filteredUntil;
     metrics.features = this._feat;
+    metrics.onset = onsetEvt;
+    metrics.profile = this.profile;
     this._m = metrics;
     if (interrupted) for (var i = 0; i < this.interruptSubs.length; i++) { try { this.interruptSubs[i](this._lastDuration, metrics); } catch (e) { /* ignore */ } }
     var subs = this.subs.slice();

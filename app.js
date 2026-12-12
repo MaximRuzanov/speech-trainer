@@ -22,28 +22,38 @@
              set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } } };
   var settings = Object.assign({ mode: 'mic', target: 6, strict: 'mid', sens: 50, preset: '4-2-6', len: 'short', pace: 'slow' }, LS.get('rt.settings', {}));
   if (settings.v !== 2 && settings.v !== 3) { settings.sens = 60; }
-  settings.v = 3;
-  if (!settings.speech) settings.speech = 'sr';
+  if ((settings.v | 0) < 4) settings.speech = 'voice';
+  settings.v = 4;
+  if (!settings.speech) settings.speech = 'voice';
+  if (!settings.sailTarget) settings.sailTarget = 8;
+  if (!settings.fric) settings.fric = 'С-с-с';
+  if (!settings.sound) settings.sound = 'А';
   if (!settings.story) settings.story = 'short';
   var stats = Object.assign({ paintDone: 0, totalPlanks: 0, bestExhale: 0, bestCandle: 0, smoothSum: 0, smoothT: 0 }, LS.get('rt.stats', {}));
   var saveTimer = 0;
   function saveSoon() { if (saveTimer) return; saveTimer = setTimeout(function () { saveTimer = 0; LS.set('rt.stats', stats); LS.set('rt.settings', settings); }, 400); }
   function saveSettings() { LS.set('rt.settings', settings); }
 
-  /* ---------- тема ---------- */
+  /* ---------- тема (линейные SVG-иконки) ---------- */
+  var SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/>';
+  var MOON = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
   function applyTheme(t) {
     document.documentElement.setAttribute('data-theme', t);
-    $('themeIcon').textContent = t === 'dark' ? '☀️' : '🌙';
+    $('themeIcon').innerHTML = t === 'dark' ? SUN : MOON;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'dark' ? '#152022' : '#faf6ef');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#131C1E' : '#FAF7F2');
+    if (window.__waveColors) window.__waveColors();
   }
   var theme = (function () { try { return localStorage.getItem('rt.theme') || 'light'; } catch (e) { return 'light'; } })();
   applyTheme(theme);
   $('themeBtn').addEventListener('click', function () {
-    theme = theme === 'dark' ? 'light' : 'dark';
-    applyTheme(theme);
+    theme = theme === 'dark' ? 'light' : 'dark'; applyTheme(theme);
     try { localStorage.setItem('rt.theme', theme); } catch (e) { /* ignore */ }
   });
+
+  /* ---------- тост ---------- */
+  var toastEl = $('toast'), toastT = 0;
+  function toast(msg, ms) { toastEl.textContent = msg; toastEl.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { toastEl.hidden = true; }, ms || 4000); }
 
   /* ---------- сегмент-кнопки ---------- */
   function bindSeg(id, getCur, onPick) {
@@ -54,112 +64,153 @@
     return sync;
   }
 
-  /* ---------- вкладки ---------- */
-  var tab = 'paint';
-  var tabs = document.querySelectorAll('.tab');
-  var micWasOn = false;
+  /* ---------- навигация: 3 группы + чипы ---------- */
+  var ICONS = {
+    breath: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/>',
+    paint: '<path d="M5 21V7.5L7 5l2 2.5V21M15 21V7.5L17 5l2 2.5V21M3 10.5h18M3 16.5h18"/>',
+    candle: '<path d="M9 21v-9.5h6V21M12 11.5V9"/><path d="M12 8.5c-1.8-1.6-.4-4.4 0-5.5.6 1.4 2 3.6 0 5.5z"/>',
+    sail: '<path d="M12 3v13M12 4.5c3.8 2.8 5.8 6.4 6 11H12M11 7c-2.6 2-4.2 4.8-4.5 8.5H11"/><path d="M3 19.5c2 1.4 4 1.4 6 0s4-1.4 6 0 4 1.4 6 0"/>',
+    wave: '<path d="M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3.5 5-1.5"/><path d="M2 17c2.5-2.6 5-2.6 7.5 0s5 2.6 7.5 0" opacity=".55"/>',
+    phrases: '<path d="M4 5h16v10H9.5L5 19v-4H4z"/><path d="M8 9h8M8 12h5"/>',
+    story: '<path d="M3.5 5.5c3-1.2 6-1 8.5 1v13c-2.5-2-5.5-2.2-8.5-1zM20.5 5.5c-3-1.2-6-1-8.5 1v13c2.5-2 5.5-2.2 8.5-1z"/>'
+  };
+  var GROUPS = { breath: [['breath', 'Диафрагма']], exhale: [['paint', 'Забор'], ['candle', 'Свеча'], ['sail', 'Парусник'], ['wave', 'Шёлковая волна']], speech: [['phrases', 'Фразы'], ['story', 'Рассказ']] };
+  var ALL_TABS = ['breath', 'paint', 'candle', 'sail', 'wave', 'phrases', 'story'];
+  var group = 'exhale', tab = 'paint', lastInGroup = { breath: 'breath', exhale: 'paint', speech: 'phrases' };
+  var chipsEl = $('chips'), groupBtns = $('groupSeg').querySelectorAll('.seg-btn');
+  function groupOf(t) { for (var g in GROUPS) { for (var i = 0; i < GROUPS[g].length; i++) if (GROUPS[g][i][0] === t) return g; } return 'exhale'; }
+  function renderNav() {
+    for (var i = 0; i < groupBtns.length; i++) groupBtns[i].classList.toggle('is-on', groupBtns[i].getAttribute('data-group') === group);
+    chipsEl.textContent = '';
+    GROUPS[group].forEach(function (x) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (x[0] === tab ? ' is-on' : ''); b.setAttribute('data-tab', x[0]);
+      b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', x[0] === tab ? 'true' : 'false');
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[x[0]] + '</svg><span>' + x[1] + '</span>';
+      b.addEventListener('click', function () { showTab(x[0]); });
+      chipsEl.appendChild(b);
+    });
+  }
+  for (var gi = 0; gi < groupBtns.length; gi++) groupBtns[gi].addEventListener('click', function (e) { showTab(lastInGroup[e.currentTarget.getAttribute('data-group')]); });
+
+  var MIC_TABS = { paint: 1, candle: 1, sail: 1, wave: 1 };
   function isSpeechTab(n) { return n === 'phrases' || n === 'story'; }
+  function usesMic(n) { return !!MIC_TABS[n] || (isSpeechTab(n) && settings.speech === 'voice'); }
+  var micWasOn = false;
+  var liveStrip = $('liveStrip'), micOverlay = $('micOverlay'), parking = $('parking'), corridorEl = $('corridor');
+  function placeStrip() {
+    var panel = $('tab-' + tab), slot = panel.querySelector('.strip-slot');
+    if (slot && usesMic(tab)) { if (liveStrip.parentNode !== slot) slot.appendChild(liveStrip); }
+    else if (liveStrip.parentNode !== parking) parking.appendChild(liveStrip);
+    updateOverlay();
+  }
+  function updateOverlay() {
+    var sc = $('tab-' + tab).querySelector('.scene');
+    var need = usesMic(tab) && settings.mode === 'mic' && !engine.micOn;
+    if (need && sc) { if (micOverlay.parentNode !== sc) sc.appendChild(micOverlay); micOverlay.hidden = false; }
+    else micOverlay.hidden = true;
+  }
   function showTab(name) {
     var prev = tab;
-    tab = name;
-    for (var i = 0; i < tabs.length; i++) {
-      var on = tabs[i].getAttribute('data-tab') === name;
-      tabs[i].classList.toggle('is-active', on);
-      tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
-      $('tab-' + tabs[i].getAttribute('data-tab')).hidden = !on;
-    }
-    $('micPanel').hidden = (name === 'breath' || isSpeechTab(name));
+    tab = name; group = groupOf(name); lastInGroup[group] = name;
+    renderNav();
+    ALL_TABS.forEach(function (t) { $('tab-' + t).hidden = t !== name; });
     if (name !== 'breath') Breath.stop();
     if (name !== 'phrases') Phrases.cancel();
     if (name !== 'story') Story.pause();
-    // мгновенная реакция на прерывание выдоха в «Красим забор», небольшое окно — для свечи
-    engine.setGraceMs(name === 'paint' ? 0 : 80);
-    // распознавание речи и дыхательный микрофон не должны конфликтовать (iOS Safari / Chrome)
-    if (isSpeechTab(name) && engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
-    if (!isSpeechTab(name) && isSpeechTab(prev)) Speech.stop();
-    if ((name === 'paint' || name === 'candle') && micWasOn && settings.mode === 'mic' && !engine.micOn) {
-      micWasOn = false;
-      engine.start().then(function (r) { refreshMicBtn(); if (!r.ok) showMsg(r.error); });   // клик по вкладке = жест пользователя
-    }
+    engine.setProfile(name === 'paint' || name === 'candle' || name === 'sail' ? 'breath' : 'voice');
+    engine.setGraceMs(name === 'paint' || name === 'sail' ? 0 : name === 'candle' ? 80 : 120);
+    corridorEl.hidden = name !== 'sail';
+    if (isSpeechTab(prev) && !isSpeechTab(name)) Speech.stop();
+    if (isSpeechTab(name) && !usesMic(name) && engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
+    if (usesMic(name) && micWasOn && settings.mode === 'mic' && !engine.micOn) { micWasOn = false; startMic(true); }
+    placeStrip();
+    if (name === 'wave') Wave.resize();
   }
-  for (var ti = 0; ti < tabs.length; ti++) tabs[ti].addEventListener('click', function (e) { showTab(e.currentTarget.getAttribute('data-tab')); });
 
-  /* ---------- микрофонная панель ---------- */
+  /* ---------- микрофон: панель-поповер ---------- */
   var micBtn = $('micBtn'), calBtn = $('calBtn'), sens = $('sens'), sensOut = $('sensOut'), micMsg = $('micMsg');
-  var holdBtn = $('holdBtn'), timerBtn = $('timerBtn');
+  var holdBtn = $('holdBtn'), timerBtn = $('timerBtn'), drawer = $('micDrawer'), micPill = $('micPill');
   var meter = $('meter'), meterFill = $('meterFill'), meterThr = $('meterThr'), meterText = $('meterText');
-  var holdDown = false, timerUntil = 0, lastMeterNow = -1;
+  var micPillText = $('micPillText'), micPillBar = $('micPillBar'), dbOut = $('dbOut'), thrOut = $('thrOut');
+  var holdDown = false, timerUntil = 0, lastMeterNow = -1, glow = 0;
+
+  function openDrawer(open) { drawer.hidden = !open; micPill.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+  micPill.addEventListener('click', function (e) { e.stopPropagation(); openDrawer(drawer.hidden); });
+  document.addEventListener('click', function (e) { if (!drawer.hidden && !drawer.contains(e.target) && !micPill.contains(e.target)) openDrawer(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !drawer.hidden) { openDrawer(false); micPill.focus(); } });
 
   function showMsg(text, ok) {
     if (!text) { micMsg.hidden = true; return; }
-    micMsg.hidden = false; micMsg.textContent = text; micMsg.className = 'mic-msg' + (ok ? ' ok' : '');
+    micMsg.hidden = false; micMsg.textContent = text; micMsg.className = 'note' + (ok ? ' ok' : '');
   }
   function setMode(mode, silent) {
     settings.mode = mode; saveSettings();
     engine.setMode(mode);
     holdDown = false; timerUntil = 0; refreshTimerBtn();
-    $('modeMic').classList.toggle('is-on', mode === 'mic');
-    $('modeMic').setAttribute('aria-pressed', mode === 'mic');
-    $('modeManual').classList.toggle('is-on', mode === 'manual');
-    $('modeManual').setAttribute('aria-pressed', mode === 'manual');
+    $('modeMic').classList.toggle('is-on', mode === 'mic'); $('modeMic').setAttribute('aria-pressed', mode === 'mic');
+    $('modeManual').classList.toggle('is-on', mode === 'manual'); $('modeManual').setAttribute('aria-pressed', mode === 'manual');
     $('micControls').hidden = mode !== 'mic';
+    $('manualHint').hidden = mode !== 'manual';
     $('manualControls').hidden = mode !== 'manual';
-    refreshMicBtn();
-    if (!silent) showMsg(mode === 'manual' ? 'Режим без микрофона: удерживайте кнопку или запустите таймер.' : '', true);
+    refreshMicBtn(); updateOverlay();
+    if (!silent) showMsg('', true);
   }
   function refreshMicBtn() {
     micBtn.textContent = engine.micOn ? 'Выключить микрофон' : 'Включить микрофон';
     micBtn.classList.toggle('is-on', engine.micOn);
     calBtn.disabled = !engine.micOn;
+    updateOverlay();
   }
   $('modeMic').addEventListener('click', function () { setMode('mic'); });
   $('modeManual').addEventListener('click', function () { setMode('manual'); });
 
-  micBtn.addEventListener('click', async function () {
-    if (engine.micOn) { engine.stopMic(); refreshMicBtn(); showMsg('Микрофон выключен.', true); return; }
-    micBtn.disabled = true; micBtn.textContent = 'Запрашиваю доступ…';
-    var res = await engine.start();      // вызывается прямо из жеста пользователя
-    micBtn.disabled = false;
+  var starting = false;
+  async function startMic(quiet) {
+    if (engine.micOn || starting) return true;
+    if (settings.mode !== 'mic') setMode('mic', true);
+    starting = true; micBtn.disabled = true; micBtn.textContent = 'Запрашиваю доступ…';
+    var res = await engine.start();
+    starting = false; micBtn.disabled = false;
     if (!res.ok) {
-      setMode('manual', true);
-      showMsg(res.error + ' Я переключил тренажёр в режим «Без микрофона».');
-      return;
+      refreshMicBtn();
+      if (!quiet) { setMode('manual', true); showMsg(res.error + ' Включён режим «Без микрофона».'); openDrawer(true); }
+      return false;
     }
-    refreshMicBtn();
     engine.setSensitivity(sens.value);
-    runCalibration(true);
+    refreshMicBtn();
+    if (!quiet) runCalibration(true);
+    return true;
+  }
+  micBtn.addEventListener('click', function () {
+    if (engine.micOn) { engine.stopMic(); refreshMicBtn(); showMsg('Микрофон выключен.', true); return; }
+    startMic(false);
   });
+  micOverlay.addEventListener('click', function (e) { e.stopPropagation(); startMic(false); });
   function runCalibration(auto) {
     if (!engine.micOn) return;
     calBtn.disabled = true;
-    showMsg((auto ? 'Микрофон включён. ' : '') + 'Калибровка тишины: помолчите 2 секунды, пока я измеряю фоновый шум…', true);
+    showMsg((auto ? 'Микрофон включён. ' : '') + 'Калибровка: помолчите 2 секунды…', true);
     engine.calibrate(2000, function (p) { calBtn.textContent = 'Калибровка… ' + Math.round(p * 100) + '%'; }).then(function (r) {
-      calBtn.textContent = 'Калибровка тишины'; calBtn.disabled = !engine.micOn;
+      calBtn.textContent = 'Калибровка тишины (2 с)'; calBtn.disabled = !engine.micOn;
       sens.value = r.sensitivity; sensOut.textContent = r.sensitivity; settings.sens = r.sensitivity; saveSettings();
-      showMsg('Готово: порог настроен автоматически (чувствительность ' + r.sensitivity + '). Теперь плавно выдохните: «ффф», «шшш» или тихим голосом. При необходимости подправьте ползунок.', true);
+      showMsg('Готово: порог настроен (' + Math.round(r.thresholdDb) + ' дБ). При необходимости подправьте чувствительность.', true);
     }, function (err) {
-      calBtn.textContent = 'Калибровка тишины'; calBtn.disabled = !engine.micOn;
+      calBtn.textContent = 'Калибровка тишины (2 с)'; calBtn.disabled = !engine.micOn;
       showMsg(err && err.message ? err.message : 'Не удалось выполнить калибровку.');
     });
   }
   calBtn.addEventListener('click', function () { runCalibration(false); });
-  engine.onStatus(function (t) { showMsg(t); });
-  var micPill = $('micPill'), micPillText = $('micPillText'), micPillBar = $('micPillBar');
-  micPill.addEventListener('click', function () {
-    if (settings.mode !== 'mic') setMode('mic', true);
-    if (tab === 'breath') showTab('paint');
-    micBtn.click();
-  });
-  sens.addEventListener('input', function () {
-    sensOut.textContent = sens.value; engine.setSensitivity(sens.value); settings.sens = +sens.value; saveSettings();
-  });
+  engine.onStatus(function (t) { showMsg(t); openDrawer(true); });
+  sens.addEventListener('input', function () { sensOut.textContent = sens.value; engine.setSensitivity(sens.value); settings.sens = +sens.value; saveSettings(); });
   sens.value = settings.sens; sensOut.textContent = settings.sens; engine.setSensitivity(settings.sens);
 
-  function applyManual() { engine.setManualHold(holdDown || timerUntil > 0); holdBtn.classList.toggle('is-down', holdDown || timerUntil > 0); holdBtn.setAttribute('aria-pressed', holdDown || timerUntil > 0); }
+  function applyManual() { var on = holdDown || timerUntil > 0; engine.setManualHold(on); holdBtn.classList.toggle('is-down', on); holdBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  function timerSec() { return tab === 'sail' ? settings.sailTarget : settings.target; }
   function refreshTimerBtn(left) {
     var running = timerUntil > 0;
     timerBtn.classList.toggle('is-running', running);
-    timerBtn.textContent = running ? 'Стоп (осталось ' + Math.ceil(left || settings.target) + ' с)' : 'Таймер выдоха: ' + settings.target + ' с';
+    timerBtn.textContent = running ? 'Стоп · ' + Math.ceil(left || timerSec()) + ' с' : 'Таймер ' + timerSec() + ' с';
   }
   holdBtn.addEventListener('pointerdown', function (e) { e.preventDefault(); try { holdBtn.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } holdDown = true; applyManual(); });
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) { holdBtn.addEventListener(ev, function () { holdDown = false; applyManual(); }); });
@@ -167,19 +218,20 @@
   holdBtn.addEventListener('keydown', function (e) { if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (!e.repeat) { holdDown = true; applyManual(); } } });
   holdBtn.addEventListener('keyup', function (e) { if (e.code === 'Space' || e.code === 'Enter') { holdDown = false; applyManual(); } });
   window.addEventListener('keydown', function (e) {
-    if (e.code !== 'Space' || settings.mode !== 'manual' || tab === 'breath') return;
-    var t = e.target, tag = t && t.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'BUTTON' && t !== holdBtn)) return;
+    if (e.code !== 'Space' || settings.mode !== 'manual' || !usesMic(tab)) return;
+    var t = e.target, tg = t && t.tagName;
+    if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT' || (tg === 'BUTTON' && t !== holdBtn) || tg === 'SUMMARY') return;
     e.preventDefault();
     if (!e.repeat && t !== holdBtn) { holdDown = true; applyManual(); }
   });
   window.addEventListener('keyup', function (e) { if (e.code === 'Space' && holdDown && document.activeElement !== holdBtn) { holdDown = false; applyManual(); } });
   window.addEventListener('blur', function () { holdDown = false; applyManual(); });
   timerBtn.addEventListener('click', function () {
-    if (timerUntil > 0) { timerUntil = 0; } else { timerUntil = performance.now() + settings.target * 1000; }
-    refreshTimerBtn(settings.target); applyManual();
+    if (timerUntil > 0) timerUntil = 0; else timerUntil = performance.now() + timerSec() * 1000;
+    refreshTimerBtn(timerSec()); applyManual();
   });
 
+  var CORRIDOR_DB = 16;
   function renderMic(m) {
     if (m.mode === 'manual' && timerUntil > 0) {
       var left = (timerUntil - m.t) / 1000;
@@ -188,19 +240,29 @@
     var pct = Math.round(m.level * 100);
     meterFill.style.width = (m.level * 100).toFixed(1) + '%';
     meterThr.style.left = (m.threshold * 100).toFixed(1) + '%';
-    var cls = 'meter' + (m.tooLoudSpike ? ' spike' : m.active ? ' over' : '');
-    setCls(meter, cls);
+    var over = tab === 'sail' && m.active && m.mode === 'mic' && m.db > m.thresholdDb + CORRIDOR_DB;
+    if (tab === 'sail') {
+      var cw = m.mode === 'manual' ? 40 : CORRIDOR_DB / 55 * 100;
+      corridorEl.style.left = (m.threshold * 100).toFixed(1) + '%';
+      corridorEl.style.width = Math.min(cw, 100 - m.threshold * 100).toFixed(1) + '%';
+    }
+    setCls(meter, 'meter' + (m.tooLoudSpike ? ' spike' : over ? ' warn' : m.active ? ' over' : ''));
     if (pct !== lastMeterNow) { lastMeterNow = pct; meter.setAttribute('aria-valuenow', pct); }
     var txt;
-    if (m.mode === 'manual') txt = m.active ? 'Выдох идёт' : 'Режим без микрофона';
+    if (m.mode === 'manual') txt = m.active ? 'Выдох идёт' : 'Без микрофона — удерживайте кнопку';
     else if (!m.micOn) txt = 'Микрофон выключен';
     else if (m.calibrating) txt = 'Калибровка… не шумите';
-    else txt = 'Уровень ' + pct + '% (' + Math.round(m.db) + ' дБ) · порог ' + Math.round(m.thresholdDb) + ' дБ' + (m.active ? ' · звук есть ✓' : '');
+    else txt = Math.round(m.db) + ' дБ · порог ' + Math.round(m.thresholdDb) + ' дБ' + (m.active ? (m.profile === 'voice' ? ' · голос' : ' · выдох') : '');
     setText(meterText, txt);
-    var pillCls = 'mic-pill' + (m.mode === 'manual' ? ' manual' : m.micOn ? (m.active ? ' on live' : ' on') : '');
-    setCls(micPill, pillCls);
-    setText(micPillText, m.mode === 'manual' ? 'Без микрофона' : !m.micOn ? 'Микрофон выкл.' : m.calibrating ? 'Калибровка…' : m.active ? 'Слышу Вас' : 'Микрофон вкл.');
+    setText(dbOut, m.micOn ? Math.round(m.db) + ' дБ' : '— дБ');
+    setText(thrOut, Math.round(engine.thresholdDb) + ' дБ');
+    setCls(micPill, 'mic-pill' + (m.mode === 'manual' ? ' manual' : m.micOn ? (m.active ? ' on live' : ' on') : ''));
+    setText(micPillText, m.mode === 'manual' ? 'Без микрофона' : !m.micOn ? 'Микрофон' : m.calibrating ? 'Калибровка' : m.active ? 'Слышу' : 'Вкл.');
     micPillBar.style.width = (m.mode === 'mic' && m.micOn ? m.level * 100 : 0).toFixed(1) + '%';
+    // мягкое свечение сцены в такт ровному выдоху/голосу
+    glow = lerp(glow, m.active ? 0.55 + 0.45 * (m.strength || 0) : 0, smoothK(m.dt || 1 / 60, 0.2));
+    var sc = $('tab-' + tab).querySelector('.scene');
+    if (sc) sc.style.setProperty('--glow', glow.toFixed(3));
   }
 
   /* ---------- общая логика состояния ввода ---------- */
@@ -295,7 +357,7 @@
     }
 
     function status(kind, text) {
-      if (last.status !== kind + text) { last.status = kind + text; statusEl.textContent = text; statusEl.className = 'status ' + kind; }
+      if (last.status !== kind + text) { last.status = kind + text; statusEl.textContent = text; statusEl.className = 'scene-status status ' + kind; }
     }
     function updateInfo() {
       var no = done ? 'готово' : (idx + 1) + ' из ' + N;
@@ -387,7 +449,7 @@
     return { init: init, frame: frame, rerenderInfo: updateInfo };
   })();
 
-  bindSeg('targetSeg', function () { return settings.target; }, function (v) { settings.target = +v; saveSettings(); refreshTimerBtn(settings.target); });
+  bindSeg('targetSeg', function () { return settings.target; }, function (v) { settings.target = +v; saveSettings(); refreshTimerBtn(); });
   bindSeg('strictSeg', function () { return settings.strict; }, function (v) { settings.strict = v; saveSettings(); });
 
   /* ==================== 3. Свеча и одуванчик ==================== */
@@ -449,7 +511,7 @@
         if (f.life >= f.max) { fly.removeChild(f.el); flying.splice(k, 1); }
       }
     }
-    function setStatus(kind, text) { if (lastStatus !== kind + text) { lastStatus = kind + text; statusEl.className = 'status ' + kind; statusEl.textContent = text; } }
+    function setStatus(kind, text) { if (lastStatus !== kind + text) { lastStatus = kind + text; statusEl.className = 'scene-status status ' + kind; statusEl.textContent = text; } }
 
     function puff() {
       for (var k = 0; k < 7; k++) {
@@ -600,7 +662,7 @@
           : err === 'audio-capture' ? 'Микрофон не найден или занят другим приложением.'
           : 'Ошибка распознавания речи: ' + err + '. Попробуйте ещё раз.';
         want = false;
-        if (owner && owner.onError) owner.onError(msg);
+        if (owner && owner.onError) owner.onError(msg, err);
       };
       rec.onend = function () {
         if (want && restarts < 200) {
@@ -657,20 +719,37 @@
     return { norm: norm, progress: progress, word: word };
   })();
 
-  /* ==================== 4. Фразы на выдохе ==================== */
+  /* ---------- общий режим речи: «По голосу» / «Слова» / «Автотемп» ---------- */
+  var speechSyncs = [];
+  function setSpeechMode(v, fromFallback) {
+    Phrases.cancel(); Story.pause();
+    settings.speech = v; saveSettings();
+    speechSyncs.forEach(function (s) { s(); });
+    if (v !== 'voice' && isSpeechTab(tab) && engine.micOn && v === 'sr') { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
+    placeStrip(); Phrases.refresh(); Story.refresh();
+  }
+  function cloudFallback() {
+    Speech.stop();
+    settings.speech = 'voice'; saveSettings();
+    speechSyncs.forEach(function (s) { s(); });
+    toast('Облачное распознавание недоступно — включён локальный режим „По голосу“', 4000);
+    placeStrip();
+    if (settings.mode === 'mic' && !engine.micOn) startMic(true);
+  }
+  var CLOUD_ERRORS = { 'network': 1, 'service-not-allowed': 1, 'not-supported': 1, 'language-not-supported': 1 };
+  function syl(w) { var m = w.toLowerCase().match(/[аеёиоуыэюя]/g); return Math.max(1, m ? m.length : 1); }
+  var MS = { slow: 360, mid: 280, fast: 215 };
+
+  /* ==================== Фразы на выдохе ==================== */
   var Phrases = (function () {
     var BANK = {
       short: ['Я дышу спокойно.', 'Мне хватает воздуха.', 'Говорю не спеша.', 'Сначала выдох, потом слово.', 'Голос идёт ровно.', 'Доброе утро.', 'Я начинаю мягко.', 'Всё получается.'],
       medium: ['Я делаю вдох и начинаю говорить на плавном выдохе.', 'Сегодня я говорю спокойно и не тороплюсь.', 'Каждое слово тянется за предыдущим, как ровная нитка.', 'Мой голос звучит мягко, а дыхание остаётся ровным.', 'Я могу сделать паузу, вдохнуть и продолжить.', 'Утром я пью чай и смотрю, как за окном светает.'],
       long: ['Я спокойно делаю вдох, мягко начинаю говорить, и воздуха мне хватает до самого конца этой фразы.', 'Когда я говорю не торопясь, слова получаются чёткими, голос звучит ровно, а дыхание помогает мне.', 'Вечером я люблю гулять по тихой улице, слушать шаги и думать о том, что день прошёл хорошо.', 'Если я чувствую напряжение, то делаю паузу, расслабляю плечи, вдыхаю и продолжаю говорить плавно.']
     };
-    var MS = { slow: 360, mid: 280, fast: 215 };
-    var idx = 0, state = 'idle', words = [], targets = [], matched = 0, timer = 0, raf = 0, doneCount = 0;
+    var idx = 0, state = 'idle', resume = 'idle', words = [], targets = [], starts = [], total = 0, matched = 0, clock = 0, timer = 0, raf = 0, autoT0 = 0, doneCount = 0;
     var textEl = $('phraseText'), cueEl = $('phraseCue'), resEl = $('phraseResult'), startBtn = $('phraseStart'), heardEl = $('phHeard'), noteEl = $('phNote');
-    var autoT0 = 0, autoStarts = [], autoTotal = 0;
-
     function list() { return BANK[settings.len] || BANK.short; }
-    function syl(w) { var m = w.toLowerCase().match(/[аеёиоуыэюя]/g); return Math.max(1, m ? m.length : 1); }
     function cue(text, cls) { setCls(cueEl, 'cue' + (cls ? ' ' + cls : '')); setText(cueEl, text); }
     function render() {
       var phrase = list()[idx % list().length];
@@ -681,23 +760,23 @@
         return { el: sp, text: w };
       });
       targets = words.map(function (w) { return Match.norm(w.text).join(''); });
-      matched = 0; paint(0);
-      var t = 0; autoStarts = [];
-      words.forEach(function (w) { autoStarts.push(t); t += syl(w.text) * MS[settings.pace]; if (/[,;:]$/.test(w.text)) t += 450; });
-      autoTotal = t;
+      var t = 0; starts = [];
+      words.forEach(function (w) { starts.push(t); t += syl(w.text) * MS[settings.pace]; if (/[,;:]$/.test(w.text)) t += 450; });
+      total = t; matched = 0; clock = 0; paint(0);
     }
-    function paint(n) { words.forEach(function (w, i) { w.el.className = 'w' + (i < n ? ' spoken' : i === n && state === 'listen' ? ' next' : ''); }); }
-    function setCount() { setText($('phDone'), String(doneCount)); }
+    function paint(n) { var live = state === 'listen' || state === 'voice' || state === 'auto'; words.forEach(function (w, i) { w.el.className = 'w' + (i < n ? ' spoken' : i === n && live ? ' next' : ''); }); }
+    function byClock() { var i = 0; for (var k = 0; k < starts.length; k++) if (clock > starts[k]) i = k + 1; return i; }
     function nextPhrase() { idx = (idx + 1) % list().length; render(); }
+    function liveCue() { return state === 'listen' ? 'Слушаю — читайте фразу' : state === 'voice' ? 'Говорите — слова идут под Ваш голос' : 'Выдох — читаем плавно (автотемп)'; }
     function complete() {
-      state = 'flash'; Speech.resetBase();
+      resume = state; state = 'flash'; Speech.resetBase();
       words.forEach(function (w) { w.el.className = 'w spoken'; });
-      cue('✓ Отлично! Следующая фраза…', 'ok'); doneCount++; setCount();
+      cue('Отлично! Следующая фраза…', 'ok'); doneCount++; setText($('phDone'), String(doneCount));
       clearTimeout(timer);
       timer = setTimeout(function () {
         if (state !== 'flash') return;
         nextPhrase(); heardEl.textContent = '';
-        state = 'listen'; paint(0); cue('Слушаю — читайте фразу');
+        state = resume; autoT0 = performance.now(); paint(0); cue(liveCue());
       }, 650);
     }
     var listener = {
@@ -708,75 +787,71 @@
         if (r.p > matched) { matched = r.p; paint(matched); }
         if (r.complete) complete();
       },
-      onRestart: function () { /* новая сессия распознавания — продолжаем ту же фразу */ },
-      onError: function (msg) { stopAll(); noteEl.hidden = false; noteEl.textContent = msg; },
-      onStop: function () {}
+      onError: function (msg, err) {
+        if (CLOUD_ERRORS[err]) { cloudFallback(); state = 'voice'; clock = 0; matched = 0; paint(0); cue(liveCue()); return; }
+        cancel(); noteEl.hidden = false; noteEl.textContent = msg;
+      },
+      onRestart: function () {}, onStop: function () {}
     };
-    function stopAll() {
+    function cancel() {
       clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
-      if (Speech.isOn()) Speech.stop();
-      state = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on'); cue('Нажмите «Старт»'); paint(matched);
+      if (state === 'listen' || resume === 'listen') Speech.stop();
+      if (state !== 'idle') { state = 'idle'; resume = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on'); cue('Нажмите «Старт»'); paint(0); }
     }
-    // автотемп (без распознавания)
     function autoTick(ts) {
-      if (state !== 'auto') return;
-      var el = ts - autoT0;
-      if (el < 2000) { cue('Вдох… ' + Math.ceil((2000 - el) / 1000), 'inhale'); }
-      else {
-        var c = el - 2000, i = -1;
-        for (var k = 0; k < autoStarts.length; k++) if (c > autoStarts[k]) i = k;
-        cue('Выдох — читаем плавно (автотемп)');
-        words.forEach(function (w, n) { w.el.className = 'w' + (n < i ? ' spoken' : n === i ? ' next' : ''); });
-        if (c >= autoTotal + 300) { doneCount++; setCount(); cue('✓ Готово! Следующая фраза…', 'ok'); nextPhrase(); autoT0 = ts + 700; }
+      if (state !== 'auto' && state !== 'flash') return;
+      if (state === 'auto') {
+        var el = ts - autoT0;
+        if (el < 2000) cue('Вдох… ' + Math.ceil((2000 - el) / 1000), 'inhale');
+        else {
+          clock = el - 2000; cue(liveCue());
+          var i = byClock(); if (i !== matched) { matched = i; paint(i); }
+          if (clock >= total + 300) complete();
+        }
       }
       raf = requestAnimationFrame(autoTick);
     }
+    /* «По голосу»: локально и офлайн — слова идут только пока звучит голос */
+    function frame(m) {
+      if (state !== 'voice') return;
+      var dt = m.dt || 1 / 60;
+      if (m.mode === 'mic' && !m.micOn) { cue('Включите микрофон', 'wait'); return; }
+      if (m.active && !m.calibrating) { clock += dt * 1000; cue(liveCue()); }
+      else cue(clock > 0 ? 'Пауза — жду Ваш голос…' : 'Жду Ваш голос…', 'wait');
+      var i = byClock(); if (i !== matched) { matched = i; paint(i); }
+      if (clock >= total + 150) complete();
+    }
     function start() {
-      if (state !== 'idle') { stopAll(); return; }
-      resEl.textContent = '';
-      if (settings.speech === 'sr' && !Speech.supported()) {
-        noteEl.hidden = false; noteEl.textContent = 'Ваш браузер не поддерживает распознавание речи (Web Speech API). Используйте Safari на iPhone/Mac или Chrome — или режим «Автотемп».';
-        return;
-      }
-      noteEl.hidden = true;
+      if (state !== 'idle') { cancel(); return; }
+      resEl.textContent = ''; noteEl.hidden = true;
+      var mode = settings.speech;
+      if (mode === 'sr' && !Speech.supported()) { cloudFallback(); mode = 'voice'; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       render();
-      if (settings.speech === 'sr') {
-        state = 'listen'; paint(0); heardEl.textContent = '';
-        cue('Слушаю — читайте фразу');
-        Speech.start(listener);
-      } else {
-        state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick);
-      }
+      if (mode === 'sr') { state = 'listen'; heardEl.textContent = ''; paint(0); cue(liveCue()); Speech.start(listener); }
+      else if (mode === 'voice') { state = 'voice'; paint(0); cue(liveCue()); if (settings.mode === 'mic' && !engine.micOn) startMic(false); }
+      else { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); }
     }
+    function refresh() { heardEl.hidden = settings.speech !== 'sr'; cue('Нажмите «Старт» и прочитайте фразу вслух'); }
     startBtn.addEventListener('click', start);
-    $('phraseNext').addEventListener('click', function () { var was = state; if (was === 'auto') { autoT0 = performance.now(); } nextPhrase(); heardEl.textContent = ''; if (was === 'listen') { Speech.resetBase(); paint(0); } });
+    $('phraseNext').addEventListener('click', function () { nextPhrase(); heardEl.textContent = ''; autoT0 = performance.now(); if (state === 'listen') Speech.resetBase(); paint(0); });
     bindSeg('lenSeg', function () { return settings.len; }, function (v) { settings.len = v; idx = 0; saveSettings(); render(); if (state === 'listen') Speech.resetBase(); });
     bindSeg('paceSeg', function () { return settings.pace; }, function (v) { settings.pace = v; saveSettings(); render(); });
-    var syncSpeech = bindSeg('speechSeg', function () { return settings.speech; }, function (v) { stopAll(); settings.speech = v; saveSettings(); refreshNote(); });
-    function refreshNote() {
-      $('paceField').hidden = settings.speech !== 'auto';
-      heardEl.hidden = settings.speech !== 'sr';
-      if (settings.speech === 'sr' && !Speech.supported()) { noteEl.hidden = false; noteEl.textContent = 'Ваш браузер не поддерживает распознавание речи. Выберите «Автотемп» или откройте сайт в Safari / Chrome.'; }
-      else noteEl.hidden = true;
-    }
-    if (!Speech.supported() && settings.speech === 'sr') { settings.speech = 'auto'; syncSpeech(); }
     idx = Math.floor(Math.random() * BANK.short.length);
-    render(); refreshNote();
-    return { cancel: stopAll, _state: function () { return { state: state, idx: idx, matched: matched, done: doneCount }; } };
+    render(); heardEl.hidden = settings.speech !== 'sr';
+    return { cancel: cancel, frame: frame, refresh: refresh, _state: function () { return { state: state, idx: idx, matched: matched, done: doneCount }; } };
   })();
 
-  /* ==================== 5. Чтение рассказа на выдохе ==================== */
+  /* ==================== Чтение рассказа на выдохе ==================== */
   var Story = (function () {
     var TEXTS = {
       short: 'Утро было тихим и светлым. Над рекой поднимался лёгкий туман, а в саду пели птицы. Я открыл окно, вдохнул свежий воздух и улыбнулся. День обещал быть спокойным и добрым.',
       medium: 'В маленьком городе у моря жил старый смотритель маяка. Каждый вечер он поднимался по винтовой лестнице, зажигал огонь и долго смотрел на волны. Корабли видели его свет издалека и спокойно возвращались домой. Смотритель любил эту тишину, шум прибоя и запах солёного ветра. Ему казалось, что вместе с маяком светится и его сердце.',
       long: 'Осенью мы с дедушкой ходили в лес за грибами. Мы выходили рано утром, когда трава ещё была покрыта росой, а солнце только поднималось над полем. Дедушка шёл не спеша, внимательно смотрел под ноги и рассказывал мне о деревьях, птицах и следах животных. Он говорил, что в лесу нельзя торопиться: лес любит тех, кто идёт тихо и дышит ровно. Мы находили белые грибы под старыми елями, подберёзовики у края болота и целые семьи лисичек в мягком мху. К обеду корзины становились тяжёлыми, а мы садились на поваленное дерево, пили горячий чай из термоса и слушали, как шумят верхушки сосен. Эти прогулки научили меня главному: спокойствие помогает увидеть то, мимо чего легко пройти.'
     };
-    var chunks = [], cur = 0, matched = 0, state = 'idle', wordsRead = 0, readMs = 0, lastTs = 0, timer = 0, raf = 0, autoT0 = 0;
+    var chunks = [], cur = 0, matched = 0, state = 'idle', resume = 'idle', wordsRead = 0, readMs = 0, lastTs = 0, timer = 0, raf = 0, autoT0 = 0, clock = 0;
     var view = $('storyView'), cueEl = $('storyCue'), heardEl = $('stHeard'), noteEl = $('stNote'), startBtn = $('storyStart');
     var customEl = $('storyCustom'), customText = LS.get('rt.custom', '') || '';
-
     function chunkText(text) {
       var tokens = String(text).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
       var clauses = [], curC = [];
@@ -801,36 +876,33 @@
       for (var k = out.length - 1; k > 0; k--) if (out[k].length < 3 && out[k - 1].length + out[k].length <= 10) { out[k - 1] = out[k - 1].concat(out[k]); out.splice(k, 1); }
       return out;
     }
-    function currentText() {
-      if (settings.story === 'custom') return (customText || '').trim();
-      return TEXTS[settings.story] || TEXTS.short;
-    }
+    function currentText() { return settings.story === 'custom' ? (customText || '').trim() : (TEXTS[settings.story] || TEXTS.short); }
+    function cue(t, cls) { setCls(cueEl, 'cue' + (cls ? ' ' + cls : '')); setText(cueEl, t); }
     function build() {
-      var text = currentText();
       view.textContent = '';
-      chunks = chunkText(text).map(function (ws, ci) {
+      chunks = chunkText(currentText()).map(function (ws) {
         var span = document.createElement('span'); span.className = 'chunk';
-        var w = ws.map(function (t) { var s = document.createElement('span'); s.className = 'w'; s.textContent = t; span.appendChild(s); span.appendChild(document.createTextNode(' ')); return { el: s, text: t, n: Match.norm(t).join('') }; });
-        w = w.filter(function (x) { return x.n; });
+        var w = ws.map(function (t) { var s = document.createElement('span'); s.className = 'w'; s.textContent = t; span.appendChild(s); span.appendChild(document.createTextNode(' ')); return { el: s, text: t, n: Match.norm(t).join('') }; }).filter(function (x) { return x.n; });
         view.appendChild(span);
-        var br = null;
-        if (ci < 9999) { br = document.createElement('span'); br.className = 'breath-mark'; br.textContent = '· вдох ·'; view.appendChild(br); }
-        return { el: span, words: w, br: br };
+        var br = document.createElement('span'); br.className = 'breath-mark'; br.textContent = '· вдох ·'; view.appendChild(br);
+        var st = [], t = 0; w.forEach(function (x) { st.push(t); t += syl(x.text) * MS[settings.pace]; });
+        return { el: span, words: w, br: br, starts: st, total: t };
       });
-      if (chunks.length && chunks[chunks.length - 1].br) { view.removeChild(chunks[chunks.length - 1].br); chunks[chunks.length - 1].br = null; }
-      if (!chunks.length) { view.textContent = settings.story === 'custom' ? 'Вставьте свой текст в поле ниже и нажмите «Использовать мой текст».' : ''; }
-      cur = 0; matched = 0; wordsRead = 0; readMs = 0;
+      if (chunks.length) { var lc = chunks[chunks.length - 1]; view.removeChild(lc.br); lc.br = null; }
+      else view.textContent = settings.story === 'custom' ? 'Вставьте свой текст ниже и нажмите «Использовать мой текст».' : '';
+      cur = 0; matched = 0; wordsRead = 0; readMs = 0; clock = 0;
       renderState();
     }
+    function live() { return state === 'listen' || state === 'voice' || state === 'auto'; }
     function totalWords() { return chunks.reduce(function (s, c) { return s + c.words.length; }, 0); }
     function renderState() {
       chunks.forEach(function (c, i) {
         c.el.className = 'chunk' + (i < cur ? ' read' : i === cur && state !== 'idle' ? ' current' : i === cur ? ' upnext' : '');
-        c.words.forEach(function (w, j) { w.el.className = 'w' + (i < cur || (i === cur && j < matched) ? ' spoken' : i === cur && j === matched && state === 'listen' ? ' next' : ''); });
+        c.words.forEach(function (w, j) { w.el.className = 'w' + (i < cur || (i === cur && j < matched) ? ' spoken' : i === cur && j === matched && live() ? ' next' : ''); });
         if (c.br) c.br.className = 'breath-mark' + (i < cur ? ' passed' : '');
       });
       var n = chunks.length, pct = n ? Math.round(Math.min(cur, n) / n * 100) : 0;
-      setText($('stChunk'), n ? Math.min(cur + 1, n) + ' из ' + n : '—');
+      setText($('stChunk'), n ? Math.min(cur + 1, n) + ' / ' + n : '—');
       $('stBar').style.width = pct + '%';
       setText($('stPct'), pct + '%');
       setText($('stWords'), wordsRead + ' / ' + totalWords());
@@ -838,36 +910,37 @@
       setText($('stPace'), min > 0.05 && wordsRead ? Math.round(wordsRead / min) + ' сл/мин' : '—');
     }
     function scrollToCur() { var c = chunks[cur]; if (c && c.el.scrollIntoView) { try { c.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (x) { /* ignore */ } } }
-    function tickTime() { var now = performance.now(); if (lastTs && (state === 'listen' || state === 'auto')) readMs += now - lastTs; lastTs = now; }
+    function tickTime() { var now = performance.now(); if (lastTs && live()) readMs += now - lastTs; lastTs = now; }
+    function liveCue() { return state === 'voice' ? 'Читайте фрагмент — слова идут под Ваш голос' : state === 'auto' ? 'Читайте фрагмент на одном выдохе (автотемп)' : 'Читайте фрагмент на одном выдохе'; }
     function advance(counted) {
       tickTime();
       var c = chunks[cur]; if (!c) return;
-      if (counted) wordsRead += c.words.length - (counted === 'partial' ? 0 : 0);
-      cur++; matched = 0;
+      if (counted) wordsRead += c.words.length;
+      cur++; matched = 0; clock = 0;
       Speech.resetBase(); heardEl.textContent = '';
       if (cur >= chunks.length) { finish(); return; }
-      var prevState = state;
-      state = 'inhale'; renderState();
+      if (!live()) { renderState(); return; }
+      resume = state; state = 'inhale'; renderState();
       var br = chunks[cur - 1].br; if (br) br.classList.add('inhale-now');
-      setCls(cueEl, 'cue inhale'); setText(cueEl, '· вдох ·');
+      cue('· вдох ·', 'inhale');
       clearTimeout(timer);
       timer = setTimeout(function () {
         if (br) br.classList.remove('inhale-now');
         if (state !== 'inhale') return;
-        state = prevState === 'auto' ? 'auto' : 'listen'; lastTs = performance.now();
-        if (state === 'auto') autoT0 = performance.now();
-        setCls(cueEl, 'cue'); setText(cueEl, state === 'auto' ? 'Читайте фрагмент на одном выдохе (автотемп)' : 'Читайте фрагмент на одном выдохе');
-        renderState(); scrollToCur();
+        state = resume; lastTs = performance.now(); autoT0 = performance.now(); clock = 0;
+        cue(liveCue()); renderState(); scrollToCur();
       }, 700);
     }
     function finish() {
-      state = 'idle'; Speech.stop(); cancelAnimationFrame(raf); raf = 0;
+      if (state === 'listen' || resume === 'listen') Speech.stop();
+      state = 'idle'; resume = 'idle'; cancelAnimationFrame(raf); raf = 0;
       startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
       renderState();
       var min = readMs / 60000;
-      setCls(cueEl, 'cue ok'); setText(cueEl, '✓ Рассказ прочитан!');
-      $('stResult').textContent = 'Прочитано слов: ' + wordsRead + ' за ' + fmtSec(readMs / 1000) + (min > 0.05 && wordsRead ? ', темп ' + Math.round(wordsRead / min) + ' слов/мин.' : '.') + ' Отлично — Вы дочитали до конца!';
+      cue('Рассказ прочитан!', 'ok');
+      $('stResult').textContent = 'Прочитано слов: ' + wordsRead + ' за ' + fmtSec(readMs / 1000) + (min > 0.05 && wordsRead ? ', темп ' + Math.round(wordsRead / min) + ' слов/мин.' : '.');
     }
+    function progressTo(i) { var c = chunks[cur]; if (!c) return; i = Math.min(i, c.words.length); if (i !== matched) { matched = i; renderState(); } if (matched >= c.words.length) advance(true); }
     var listener = {
       onText: function (txt) {
         if (state !== 'listen') return;
@@ -878,76 +951,245 @@
         if (r.p > matched) { matched = Math.min(r.p, c.words.length); renderState(); }
         if (r.complete) { matched = c.words.length; renderState(); advance(true); }
       },
-      onError: function (msg) { pause(); noteEl.hidden = false; noteEl.textContent = msg; },
+      onError: function (msg, err) {
+        if (CLOUD_ERRORS[err]) { cloudFallback(); state = 'voice'; clock = 0; matched = 0; cue(liveCue()); renderState(); return; }
+        pause(); noteEl.hidden = false; noteEl.textContent = msg;
+      },
       onRestart: function () {}, onStop: function () {}
     };
-    function syl(w) { var m = w.toLowerCase().match(/[аеёиоуыэюя]/g); return Math.max(1, m ? m.length : 1); }
+    function byClock(c) { var i = 0; for (var k = 0; k < c.starts.length; k++) if (clock > c.starts[k]) i = k + 1; return clock >= c.total + 120 ? c.words.length : Math.min(i, c.words.length - 1); }
     function autoTick(ts) {
       if (state !== 'auto' && state !== 'inhale') return;
-      if (state === 'auto') {
-        tickTime();
-        var c = chunks[cur], el = ts - autoT0, t = 0, i = 0;
-        for (var k = 0; k < c.words.length; k++) { t += syl(c.words[k].text) * 300; if (el > t) i = k + 1; }
-        if (i !== matched) { matched = i; renderState(); }
-        if (matched >= c.words.length) advance(true);
-      }
+      if (state === 'auto') { tickTime(); var c = chunks[cur]; if (c) { clock = ts - autoT0; progressTo(byClock(c)); } }
       raf = requestAnimationFrame(autoTick);
+    }
+    function frame(m) {
+      if (state !== 'voice') return;
+      var dt = m.dt || 1 / 60, c = chunks[cur]; if (!c) return;
+      if (m.mode === 'mic' && !m.micOn) { cue('Включите микрофон', 'wait'); return; }
+      if (m.active && !m.calibrating) { clock += dt * 1000; tickTime(); cue(liveCue()); }
+      else { lastTs = performance.now(); cue(clock > 0 ? 'Пауза — жду Ваш голос…' : 'Жду Ваш голос…', 'wait'); }
+      progressTo(byClock(c));
     }
     function start() {
       if (state !== 'idle') { pause(); return; }
       if (!chunks.length) { build(); if (!chunks.length) return; }
       if (cur >= chunks.length) build();
-      $('stResult').textContent = '';
-      var useSr = settings.speech === 'sr' && Speech.supported();
-      if (settings.speech === 'sr' && !Speech.supported()) { noteEl.hidden = false; noteEl.textContent = 'Браузер не поддерживает распознавание речи — включён автотемп. Также можно переходить кнопкой «Следующий фрагмент».'; }
+      $('stResult').textContent = ''; noteEl.hidden = true;
+      var mode = settings.speech;
+      if (mode === 'sr' && !Speech.supported()) { cloudFallback(); mode = 'voice'; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
-      lastTs = performance.now();
-      if (useSr) { state = 'listen'; Speech.start(listener); setCls(cueEl, 'cue'); setText(cueEl, 'Читайте фрагмент на одном выдохе'); }
-      else { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); setCls(cueEl, 'cue'); setText(cueEl, 'Читайте фрагмент на одном выдохе (автотемп)'); }
-      renderState(); scrollToCur();
+      lastTs = performance.now(); clock = 0;
+      if (mode === 'sr') { state = 'listen'; Speech.start(listener); }
+      else if (mode === 'voice') { state = 'voice'; if (settings.mode === 'mic' && !engine.micOn) startMic(false); }
+      else { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); }
+      cue(liveCue()); renderState(); scrollToCur();
     }
     function pause() {
       if (state === 'idle') return;
       tickTime(); clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
-      Speech.stop();
-      state = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
-      setCls(cueEl, 'cue'); setText(cueEl, 'Пауза. Нажмите «Старт», чтобы продолжить');
-      renderState();
+      if (state === 'listen' || resume === 'listen') Speech.stop();
+      state = 'idle'; resume = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
+      cue('Пауза. Нажмите «Старт», чтобы продолжить'); renderState();
     }
+    function refresh() { heardEl.hidden = settings.speech !== 'sr'; }
     startBtn.addEventListener('click', start);
-    $('storyRestart').addEventListener('click', function () { pause(); build(); setCls(cueEl, 'cue'); setText(cueEl, 'Нажмите «Старт»'); $('stResult').textContent = ''; });
-    $('storyNextChunk').addEventListener('click', function () { if (cur < chunks.length) { if (state === 'idle') { tickTime(); wordsRead += chunks[cur].words.length; cur++; matched = 0; if (cur >= chunks.length) finish(); else renderState(); } else advance(true); } });
-    $('storySkip').addEventListener('click', function () { if (cur < chunks.length) { if (state === 'idle') { cur++; matched = 0; if (cur >= chunks.length) finish(); else renderState(); } else advance(false); } });
+    $('storyRestart').addEventListener('click', function () { pause(); build(); cue('Нажмите «Старт»'); $('stResult').textContent = ''; });
+    $('storyNextChunk').addEventListener('click', function () { if (cur < chunks.length) advance(true); });
+    $('storySkip').addEventListener('click', function () { if (cur < chunks.length) advance(false); });
     bindSeg('storySeg', function () { return settings.story; }, function (v) {
-      pause(); settings.story = v; saveSettings();
-      $('customBox').hidden = v !== 'custom';
-      build(); setCls(cueEl, 'cue'); setText(cueEl, 'Нажмите «Старт»'); $('stResult').textContent = '';
+      pause(); settings.story = v; saveSettings(); $('customBox').hidden = v !== 'custom';
+      build(); cue('Нажмите «Старт»'); $('stResult').textContent = '';
     });
     $('storyUseCustom').addEventListener('click', function () {
       var t = customEl.value.trim();
       if (t.split(/\s+/).length < 3) { noteEl.hidden = false; noteEl.textContent = 'Вставьте текст хотя бы из нескольких слов.'; return; }
-      noteEl.hidden = true;
-      customText = t.slice(0, 20000); LS.set('rt.custom', customText); pause(); build();
-      setCls(cueEl, 'cue'); setText(cueEl, 'Текст разбит на ' + chunks.length + ' фрагментов. Нажмите «Старт»');
+      noteEl.hidden = true; customText = t.slice(0, 20000); LS.set('rt.custom', customText); pause(); build();
+      cue('Текст разбит на ' + chunks.length + ' фрагментов. Нажмите «Старт»');
     });
-    customEl.value = LS.get('rt.custom', '') || '';
+    customEl.value = customText;
     $('customBox').hidden = settings.story !== 'custom';
-    build();
-    return { pause: pause, chunkText: chunkText, _state: function () { return { state: state, cur: cur, matched: matched, chunks: chunks.length, wordsRead: wordsRead }; } };
+    build(); refresh();
+    return { pause: pause, frame: frame, refresh: refresh, chunkText: chunkText, _state: function () { return { state: state, cur: cur, matched: matched, chunks: chunks.length, wordsRead: wordsRead }; } };
   })();
-  window.__trainer = { Phrases: Phrases, Story: Story, Match: Match };
+  speechSyncs.push(bindSeg('speechSeg', function () { return settings.speech; }, function (v) { setSpeechMode(v); }));
+  speechSyncs.push(bindSeg('storyModeSeg', function () { return settings.speech; }, function (v) { setSpeechMode(v); }));
+
+  /* ==================== Парусник: экономичный дозированный выдох ==================== */
+  var Sail = (function () {
+    var svg = $('sailSvg'), X0 = 80, X1 = 610, WY = 248, statusEl = $('sailStatus'), lastS = '';
+    var boat, sail, wake, goldWave, waves = [], lampGlow;
+    var prog = 0, v = 0, heel = 0, fill = 0, gold = 0, actT = 0, corrT = 0, seg = 0, done = false, doneT = 0;
+    function wavePath(y, amp, per) { var d = 'M-240 ' + y; for (var x = -240; x < 1040; x += per) d += ' q' + per / 4 + ' ' + (-amp) + ' ' + per / 2 + ' 0 t' + per / 2 + ' 0'; return d + ' V360 H-240Z'; }
+    function build() {
+      svgEl('circle', { cx: 150, cy: 70, r: 26, fill: 'var(--gold)', opacity: .22 }, svg);
+      svgEl('path', { d: 'M640 236 Q690 196 740 206 Q780 212 800 200 V260 H640Z', fill: 'var(--sage)', opacity: .55 }, svg);
+      lampGlow = svgEl('circle', { cx: 712, cy: 118, r: 26, fill: 'var(--gold)', opacity: .25 }, svg);
+      svgEl('path', { d: 'M702 212 L706 128 H718 L722 212Z', fill: 'var(--surface-solid)', stroke: 'var(--ink)', 'stroke-width': 1.75, 'stroke-linejoin': 'round' }, svg);
+      svgEl('path', { d: 'M704.5 160 H719.5 M703.5 185 H720.5', stroke: 'var(--terra)', 'stroke-width': 6, opacity: .8 }, svg);
+      svgEl('rect', { x: 703, y: 112, width: 18, height: 16, rx: 3, fill: 'var(--gold)', stroke: 'var(--ink)', 'stroke-width': 1.75 }, svg);
+      svgEl('path', { d: 'M700 112 L712 100 L724 112', fill: 'none', stroke: 'var(--ink)', 'stroke-width': 1.75, 'stroke-linejoin': 'round' }, svg);
+      waves.push({ el: svgEl('path', { d: wavePath(WY + 2, 6, 80), fill: 'var(--water1)', opacity: .9 }, svg), sp: 18, per: 80 });
+      wake = svgEl('path', { d: '', fill: 'none', stroke: 'var(--surface-solid)', 'stroke-width': 3, 'stroke-linecap': 'round', opacity: .9 }, svg);
+      boat = svgEl('g', {}, svg);
+      goldWave = svgEl('path', { d: '', fill: 'var(--gold)', opacity: 0 }, boat);
+      svgEl('line', { x1: 0, y1: 0, x2: 0, y2: -112, stroke: 'var(--ink)', 'stroke-width': 2.5, 'stroke-linecap': 'round' }, boat);
+      sail = svgEl('path', { d: '', fill: 'var(--teal)', stroke: 'var(--teal-d)', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }, boat);
+      svgEl('path', { d: 'M-12 -104 L-34 -14 L-3 -14Z', fill: 'var(--surface-solid)', stroke: 'var(--ink)', 'stroke-width': 1.5, 'stroke-linejoin': 'round', opacity: .9 }, boat);
+      svgEl('path', { d: 'M-52 0 H54 L40 18 H-40Z', fill: 'var(--terra)', stroke: 'var(--terra-d)', 'stroke-width': 1.75, 'stroke-linejoin': 'round' }, boat);
+      waves.push({ el: svgEl('path', { d: wavePath(WY + 14, 7, 110), fill: 'var(--water2)' }, svg), sp: 30, per: 110 });
+      waves.push({ el: svgEl('path', { d: wavePath(WY + 40, 5, 140), fill: 'var(--water1)', opacity: .8 }, svg), sp: 12, per: 140 });
+      render(0);
+    }
+    function render(t) {
+      var x = X0 + (X1 - X0) * prog, y = WY + Math.sin(t / 650) * 3;
+      boat.setAttribute('transform', 'translate(' + x.toFixed(1) + ' ' + y.toFixed(1) + ') rotate(' + heel.toFixed(1) + ')');
+      var belly = 6 + 34 * fill, op = 0.25 + 0.75 * fill;
+      sail.setAttribute('d', 'M3 -108 Q' + (22 + belly).toFixed(1) + ' -66 ' + (58 + belly * 0.4).toFixed(1) + ' -14 L3 -14Z');
+      sail.setAttribute('fill-opacity', op.toFixed(2));
+      var L = 10 + v * 2600;
+      wake.setAttribute('d', 'M' + (x - 50).toFixed(1) + ' ' + (WY + 10) + ' q' + (-L / 2).toFixed(1) + ' 7 ' + (-L).toFixed(1) + ' 3');
+      wake.setAttribute('opacity', Math.min(0.9, v * 60).toFixed(2));
+      goldWave.setAttribute('d', 'M40 10 q14 ' + (-26 * gold).toFixed(1) + ' 34 0 Z');
+      goldWave.setAttribute('opacity', (0.85 * gold).toFixed(2));
+      waves.forEach(function (w) { w.el.setAttribute('transform', 'translate(' + (-((t / 1000 * w.sp) % w.per)).toFixed(1) + ' 0)'); });
+      lampGlow.setAttribute('opacity', (0.2 + 0.15 * Math.sin(t / 500) + (done ? 0.4 : 0)).toFixed(2));
+    }
+    function status(kind, text) { if (lastS !== kind + text) { lastS = kind + text; statusEl.className = 'scene-status status ' + kind; statusEl.textContent = text; } }
+    function frame(m) {
+      var dt = m.dt || 1 / 60, T = settings.sailTarget;
+      var ready = !needMic(m) && !m.calibrating;
+      var inCorr = ready && m.active && (m.mode === 'manual' || m.db <= m.thresholdDb + CORRIDOR_DB);
+      var over = ready && m.active && !inCorr;
+      var vT = done ? 0 : inCorr ? 1 / T : over ? 0.35 / T : 0;
+      v = lerp(v, vT, smoothK(dt, vT > v ? 0.3 : 0.7));
+      if (!done) prog = Math.min(1, prog + v * dt);
+      fill = lerp(fill, inCorr ? 1 : over ? 0.85 : 0, smoothK(dt, 0.1));
+      heel = lerp(heel, over ? 13 + Math.sin(m.t / 90) * 3 : inCorr ? 4 : 0, smoothK(dt, 0.15));
+      gold = lerp(gold, over ? 1 : 0, smoothK(dt, 0.12));
+      if (ready && m.active) { actT += dt; if (inCorr) { corrT += dt; seg += dt; if (seg > (stats.sailBest || 0)) { stats.sailBest = seg; saveSoon(); } } else seg = 0; }
+      else seg = 0;
+      if (!ready) status('idle', m.calibrating ? 'Калибровка… помолчите' : 'Включите микрофон');
+      else if (done) status('good', 'Маяк! Рейс завершён');
+      else if (inCorr) status('good', 'Ровный ветер — идём к маяку!');
+      else if (over) status('warn', 'Слишком сильный порыв — выдыхайте мягче');
+      else if (prog > 0.001 && v > 0.004) status('bad', 'Ветер стих — сделайте спокойный вдох');
+      else if (m.transientFiltered) status('warn', 'Резкий звук (клавиши) отфильтрован — нужен ровный выдох');
+      else status('idle', m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте' : 'Тяните «' + settings.fric + '» ровно и негромко');
+      if (!done && prog >= 1) {
+        done = true; doneT = 1.6; stats.sailTrips = (stats.sailTrips || 0) + 1; saveSoon();
+        var F = ['С-с-с', 'Ш-ш-ш', 'Ф-ф-ф']; settings.fric = F[(F.indexOf(settings.fric) + 1) % 3]; saveSettings(); syncFric();
+      }
+      if (done) { doneT -= dt; if (doneT <= 0) { done = false; prog = 0; v = 0; } }
+      render(m.t);
+      setText($('sailTrips'), String(stats.sailTrips || 0));
+      setText($('sailCorr'), actT > 0.3 ? Math.round(corrT / actT * 100) + '%' : '—');
+      setText($('sailBest'), fmtSec(stats.sailBest || 0));
+      setText($('sailDist'), Math.round(prog * 100) + '%');
+    }
+    var syncFric = bindSeg('fricSeg', function () { return settings.fric; }, function (v2) { settings.fric = v2; saveSettings(); });
+    bindSeg('sailTargetSeg', function () { return settings.sailTarget; }, function (v2) { settings.sailTarget = +v2; saveSettings(); refreshTimerBtn(); });
+    $('sailReset').addEventListener('click', function () { prog = 0; v = 0; done = false; actT = 0; corrT = 0; seg = 0; });
+    return { init: build, frame: frame, _state: function () { return { prog: prog, v: v, fill: fill, heel: heel, gold: gold, done: done }; } };
+  })();
+
+  /* ==================== Шёлковая волна: мягкая голосоподача ==================== */
+  var Wave = (function () {
+    var cv = $('waveCanvas'), ctx = null, W = 0, H = 0, dpr = 1, N = 220, hist = [], marks = [], statusEl = $('waveStatus'), lastS = '';
+    var soft = 0, hard = 0, curBest = 0, smSum = 0, smT = 0, flashUntil = 0, hintUntil = 0, wasActive = false, hadHard = false, col = { teal: '#3B8686', terra: '#C86D4B', axis: 'rgba(42,58,58,.12)' };
+    for (var i = 0; i < N; i++) hist.push(0);
+    function colors() {
+      try { var cs = getComputedStyle(document.documentElement); col.teal = cs.getPropertyValue('--teal').trim() || col.teal; col.terra = cs.getPropertyValue('--terra').trim() || col.terra; col.axis = cs.getPropertyValue('--line').trim() || col.axis; } catch (e) { /* ignore */ }
+    }
+    window.__waveColors = colors;
+    function init() {
+      try { ctx = cv.getContext && cv.getContext('2d'); } catch (e) { ctx = null; }
+      colors(); resize();
+      window.addEventListener('resize', resize);
+    }
+    function resize() {
+      if (!ctx) return;
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      W = cv.clientWidth || 600; H = cv.clientHeight || 300;
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    function status(kind, text) { if (lastS !== kind + text) { lastS = kind + text; statusEl.className = 'scene-status status ' + kind; statusEl.textContent = text; } }
+    function draw(t, flash) {
+      if (!ctx || !W) return;
+      ctx.clearRect(0, 0, W, H);
+      var mid = H * 0.55;
+      ctx.strokeStyle = col.axis; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(W, mid); ctx.stroke();
+      for (var k = 2; k >= 0; k--) {
+        ctx.beginPath();
+        for (var x = 0; x <= W; x += 4) {
+          var a = hist[Math.min(N - 1, Math.floor(x / W * N))] * H * 0.34 * (1 - k * 0.22);
+          var y = mid + Math.sin(x * 0.03 - t * 0.004 * (1 + k * 0.35) + k * 1.3) * a;
+          if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = k === 0 && flash ? col.terra : col.teal;
+        ctx.globalAlpha = [0.85, 0.4, 0.22][k]; ctx.lineWidth = [3, 2, 1.5][k];
+        ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = k === 0 ? 12 : 0;
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+      marks.forEach(function (mk) {
+        var x2 = mk.age / N * W; ctx.globalAlpha = Math.max(0, 1 - mk.age / N);
+        ctx.strokeStyle = col.terra; ctx.lineWidth = 2.5; ctx.beginPath();
+        ctx.moveTo(x2, mid - H * 0.36); ctx.lineTo(x2 + 5, mid); ctx.lineTo(x2 - 4, mid + H * 0.3); ctx.stroke();
+      });
+      ctx.globalAlpha = 1;
+    }
+    function frame(m) {
+      var ready = !needMic(m) && !m.calibrating, dt = m.dt || 1 / 60;
+      var amp = ready ? (m.active ? Math.max(0.12, m.level) : m.level * 0.25) : 0;
+      hist.unshift(amp); hist.length = N;
+      marks.forEach(function (mk) { mk.age++; }); marks = marks.filter(function (mk) { return mk.age < N; });
+      if (ready && m.onset) {
+        if (m.onset.hard) { hard++; hadHard = true; marks.push({ age: 0 }); flashUntil = m.t + 600; hintUntil = m.t + 1600; }
+        else soft++;
+      }
+      if (ready && m.mode === 'manual' && m.active && !wasActive) soft++;
+      if (m.active && !wasActive) hadHard = !!(m.onset && m.onset.hard) || (m.t < flashUntil);
+      wasActive = m.active;
+      if (ready && m.active) {
+        if (!hadHard && m.continuousDuration > curBest) curBest = m.continuousDuration;
+        smSum += m.smoothnessScore * dt; smT += dt;
+      }
+      if (!ready) status('idle', m.calibrating ? 'Калибровка… помолчите' : 'Включите микрофон');
+      else if (m.t < hintUntil) status('bad', 'Начните мягче — звук из выдоха');
+      else if (m.active) status('good', 'Мягкий старт — ровная волна');
+      else status('idle', 'Мягко начните «' + (settings.sound === 'Свободно' ? 'любой гласный' : settings.sound) + '» — из выдоха');
+      draw(m.t, m.t < flashUntil);
+      setText($('waveSoft'), String(soft));
+      setText($('waveBest'), fmtSec(curBest));
+      setText($('waveSmooth'), soft + hard ? Math.round(soft / (soft + hard) * 100) + '%' : '—');
+    }
+    var syncSound = bindSeg('soundSeg', function () { return settings.sound; }, function (v2) { settings.sound = v2; saveSettings(); cueSound(); });
+    function cueSound() { var s = settings.sound; setText($('waveCue'), s === 'Свободно' ? 'А · О · У · М' : s === 'М' ? 'М-м-м' : s + '-' + s.toLowerCase() + '-' + s.toLowerCase()); }
+    cueSound();
+    $('waveReset').addEventListener('click', function () { soft = 0; hard = 0; curBest = 0; smSum = 0; smT = 0; marks = []; });
+    return { init: init, frame: frame, resize: resize, _state: function () { return { soft: soft, hard: hard, marks: marks.length }; } };
+  })();
 
   /* ---------- главный цикл ---------- */
   engine.subscribe(function (m) {
     renderMic(m);
     if (tab === 'paint') Paint.frame(m);
     else if (tab === 'candle') Candle.frame(m);
+    else if (tab === 'sail') Sail.frame(m);
+    else if (tab === 'wave') Wave.frame(m);
+    else if (tab === 'phrases') Phrases.frame(m);
+    else if (tab === 'story') Story.frame(m);
   });
 
-  engine.setGraceMs(0);
   Paint.init();
   Candle.init();
+  Sail.init();
+  Wave.init();
   setMode(settings.mode === 'manual' ? 'manual' : 'mic', true);
-  refreshTimerBtn(settings.target);
+  showTab('paint');
+  refreshTimerBtn();
+  window.__trainer = { Phrases: Phrases, Story: Story, Match: Match, Sail: Sail, Wave: Wave, showTab: showTab, toast: toast };
   window.addEventListener('pagehide', function () { LS.set('rt.stats', stats); LS.set('rt.settings', settings); });
 })();
