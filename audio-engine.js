@@ -10,7 +10,7 @@
   var GRACE_MS = 200;                       // «окно прощения» по умолчанию; «Красим забор» ставит 0 (мгновенно)
   // --- фильтр «только дыхание»: отсекаем клавиши, щелчки мыши, хлопки, стук по столу ---
   var CREST_MAX = 4.2;                      // пик/RMS: у щелчков > 5, у шума выдоха ~3–4.5
-  var ONSET_MS = 180;                       // выдох должен непрерывно длиться ≥140 мс, щелчок — 20–50 мс
+  var ONSET_MS = 200;                       // выдох должен непрерывно длиться ≥140 мс, щелчок — 20–50 мс
   var ONSET_CV_MAX = 0.6;                   // разброс огибающей за окно начала (быстрая печать — большой)
   var HF_MIN = 0.08, FLAT_MIN = 0.25, HF_FLAT_MIN = 0.03; // доля энергии > 1 кГц / спектральная плоскость (шум воздуха)
   var JUMP_DB = 12;                         // резкий скачок за кадр → импульс
@@ -382,7 +382,7 @@
     var impulsive = false;
     var isB = this.profile === 'breath';
     if (!manual && feat && loud) {
-      var jump = isB && rawDb - this._prevRawDb > JUMP_DB;
+      var jump = rawDb - this._prevRawDb > (isB ? JUMP_DB : 16);
       var spectralOk = !isB || feat.hf >= HF_MIN || (feat.flat >= FLAT_MIN && feat.hf >= HF_FLAT_MIN);
       impulsive = feat.crest > (isB ? CREST_MAX : 7.5) || jump;
       if (!this._active) {

@@ -128,7 +128,7 @@
   function setMicArmed(on) {
     micArmed = !!on;
     armBtns.forEach(function (b) {
-      b.textContent = micArmed ? "Пауза" : "Начать";
+      b.textContent = micArmed ? "Закончить" : "Начать";
       b.classList.toggle("is-on", micArmed);
     });
   }
@@ -521,7 +521,7 @@
       var target = settings.target;
 
       if (needMic(m)) { msg = 'Нажмите «Включить микрофон»'; }
-      else if (m.calibrating) { msg = 'Калибровка тишины… помолчите пару секунд'; }
+      else if (m.calibrating) { msg = 'Калибровка тишины… помолчите 5 секунд'; }
       else if (done) { kind = 'good'; msg = 'Забор покрашен! Отличная работа 🎉 Нажмите «Покрасить заново».'; }
       else if (needRelease) {
         if (!m.active) needRelease = false;
@@ -675,7 +675,7 @@
       var ready = !needMic(m) && !m.calibrating;
       var st = m.strength || 0, strong = false;
       if (!ready) {
-        msg = m.calibrating ? 'Калибровка тишины… помолчите пару секунд' : 'Нажмите «Включить микрофон»';
+        msg = m.calibrating ? 'Калибровка тишины… помолчите 5 секунд' : 'Нажмите «Включить микрофон»';
         target = Math.sin(m.t / 900) * 2;
       } else if (out) {
         kind = 'warn'; msg = 'Слишком сильно — свеча погасла. Сейчас зажжётся снова, выдыхайте мягче';
@@ -760,7 +760,7 @@
     }
     function start() {
       running = true; t0 = performance.now(); cycles = 0; lastCycle = 0; setText($('breathCycles'), '0');
-      btn.textContent = 'Стоп'; btn.classList.add('is-on');
+      btn.textContent = 'Закончить'; btn.classList.add('is-on');
       raf = requestAnimationFrame(tick);
     }
     function stop() {
@@ -1034,7 +1034,7 @@
       resEl.textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
       if (mode === 'sr' && settings.mode === 'manual') { cue('Для режима „Слова“ нужен микрофон — включите его в меню микрофона или выберите „Автотемп“', 'wait'); toast('Выбран режим „Без микрофона“. Для „Слов“ включите микрофон или выберите „Автотемп“.', 4500); return; }
-      startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
+      startBtn.textContent = 'Закончить'; startBtn.classList.add('is-on');
       render();
       if (mode === 'sr') { state = 'listen'; heardEl.textContent = ''; paint(0); cue(liveCue()); Speech.start(listener); }
       else if (mode === 'voice') {
@@ -1211,7 +1211,7 @@
       $('stResult').textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
       if (mode === 'sr' && settings.mode === 'manual') { cue('Для режима „Слова“ нужен микрофон — включите его в меню микрофона или выберите „Автотемп“', 'wait'); toast('Выбран режим „Без микрофона“. Для „Слов“ включите микрофон или выберите „Автотемп“.', 4500); return; }
-      startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
+      startBtn.textContent = 'Закончить'; startBtn.classList.add('is-on');
       lastTs = performance.now(); clock = 0;
       if (mode === 'sr') { state = 'listen'; Speech.start(listener); }
       else if (mode === 'voice') {

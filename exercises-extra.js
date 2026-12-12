@@ -64,7 +64,7 @@
       btn.addEventListener('click', function () {
         if (on) { stop(); return; }
         on = true; t0 = performance.now(); cycles = 0; setText(cycEl, 'Циклов: 0');
-        btn.textContent = 'Стоп'; btn.classList.add('is-on');
+        btn.textContent = 'Закончить'; btn.classList.add('is-on');
         raf = requestAnimationFrame(draw);
       });
       var seg = $('pursedSeg');
@@ -135,7 +135,7 @@
       btn.addEventListener('click', function () {
         if (on) { stop(); return; }
         on = true; t0 = performance.now(); cycles = 0; setText(cycEl, 'Циклов: 0');
-        btn.textContent = 'Стоп'; btn.classList.add('is-on');
+        btn.textContent = 'Закончить'; btn.classList.add('is-on');
         raf = requestAnimationFrame(draw);
       });
       var seg = $('steppedSeg');
@@ -389,7 +389,7 @@
         if (on) { stop(); return; }
         if (idx >= STEPS.length) idx = 0;
         on = true; t0 = performance.now();
-        btn.textContent = 'Пауза'; btn.classList.add('is-on');
+        btn.textContent = 'Закончить'; btn.classList.add('is-on');
         raf = requestAnimationFrame(tick);
       });
       if (nextBtn) nextBtn.addEventListener('click', function () {
@@ -449,7 +449,7 @@
       btn.addEventListener('click', function () {
         if (on) { stop(); return; }
         on = true; t0 = performance.now();
-        btn.textContent = 'Стоп'; btn.classList.add('is-on');
+        btn.textContent = 'Закончить'; btn.classList.add('is-on');
         setText(cueEl, 'Тяните гласные и связывайте слоги одной плавной линией');
         raf = requestAnimationFrame(tick);
       });
