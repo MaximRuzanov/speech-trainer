@@ -171,7 +171,15 @@
   function startMic(quiet, keepMode) {
     if (engine.micOn) return Promise.resolve(true);
     if (startPromise) return startPromise;
-    startPromise = doStartMic(quiet, keepMode).then(function (ok) { startPromise = null; return ok; }, function () { startPromise = null; return false; });
+    startPromise = doStartMic(quiet, keepMode).then(
+      function (ok) { startPromise = null; return ok; },
+      function (err) {
+        startPromise = null; micBtn.disabled = false; refreshMicBtn();
+        if (typeof console !== "undefined" && console.error) console.error("startMic error:", err);
+        toast("Не удалось включить микрофон — попробуйте обновить страницу или выберите «Без микрофона»", 5000);
+        return false;
+      }
+    );
     return startPromise;
   }
   async function doStartMic(quiet, keepMode) {
