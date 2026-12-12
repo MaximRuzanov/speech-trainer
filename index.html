@@ -7,7 +7,7 @@
 <meta name="description" content="Тренажёр дыхания и плавной речи: красим забор плавным выдохом, диафрагмальное дыхание, свеча и одуванчик, фразы на выдохе. Звук обрабатывается только в вашем браузере.">
 <title>Тренажёр дыхания и плавной речи</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233f8a8c'/%3E%3Cpath d='M14 40c8-10 14 10 22 0s10-6 14-2' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M14 26c8-10 14 10 22 0s10-6 14-2' fill='none' stroke='%23fff' stroke-opacity='.6' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=2">
 <script>try{var t=localStorage.getItem('rt.theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
 </head>
 <body>
@@ -21,9 +21,12 @@
         <p class="sub">Спокойный выдох — ровная речь</p>
       </div>
     </div>
+    <div class="top-actions">
+    <button id="micPill" class="mic-pill" type="button" title="Состояние микрофона — нажмите, чтобы включить/выключить"><span class="dot"></span><span id="micPillText">Микрофон выкл.</span><span class="mini"><i id="micPillBar"></i></span></button>
     <button id="themeBtn" class="icon-btn" type="button" aria-label="Переключить тему" title="Светлая / тёмная тема">
       <span id="themeIcon" aria-hidden="true" style="font-size:1.25rem">🌙</span>
     </button>
+    </div>
   </header>
 
   <nav class="tabs" role="tablist" aria-label="Упражнения">
@@ -37,7 +40,7 @@
     <div class="row between wrap">
       <div class="seg" role="group" aria-label="Режим ввода">
         <button type="button" id="modeMic" class="seg-btn is-on" data-mode="mic" aria-pressed="true">Микрофон</button>
-        <button type="button" id="modeManual" class="seg-btn" data-mode="manual" aria-pressed="false">Без микрофона (удержание / таймер)</button>
+        <button type="button" id="modeManual" class="seg-btn" data-mode="manual" aria-pressed="false">Без микрофона (удержание / автотемп)</button>
       </div>
     </div>
 
@@ -214,7 +217,7 @@
   </footer>
 </div>
 
-<script src="audio-engine.js"></script>
-<script src="app.js"></script>
+<script src="audio-engine.js?v=2"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

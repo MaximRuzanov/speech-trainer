@@ -21,6 +21,7 @@
   var LS = { get: function (k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
              set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } } };
   var settings = Object.assign({ mode: 'mic', target: 6, strict: 'mid', sens: 50, preset: '4-2-6', len: 'short', pace: 'slow' }, LS.get('rt.settings', {}));
+  if (settings.v !== 2) { settings.v = 2; settings.sens = 60; }
   var stats = Object.assign({ paintDone: 0, totalPlanks: 0, bestExhale: 0, bestCandle: 0, smoothSum: 0, smoothT: 0 }, LS.get('rt.stats', {}));
   var saveTimer = 0;
   function saveSoon() { if (saveTimer) return; saveTimer = setTimeout(function () { saveTimer = 0; LS.set('rt.stats', stats); LS.set('rt.settings', settings); }, 400); }
@@ -126,6 +127,13 @@
     });
   }
   calBtn.addEventListener('click', function () { runCalibration(false); });
+  engine.onStatus(function (t) { showMsg(t); });
+  var micPill = $('micPill'), micPillText = $('micPillText'), micPillBar = $('micPillBar');
+  micPill.addEventListener('click', function () {
+    if (settings.mode !== 'mic') setMode('mic', true);
+    if (tab === 'breath') showTab('paint');
+    micBtn.click();
+  });
   sens.addEventListener('input', function () {
     sensOut.textContent = sens.value; engine.setSensitivity(sens.value); settings.sens = +sens.value; saveSettings();
   });
@@ -171,8 +179,12 @@
     if (m.mode === 'manual') txt = m.active ? 'Выдох идёт' : 'Режим без микрофона';
     else if (!m.micOn) txt = 'Микрофон выключен';
     else if (m.calibrating) txt = 'Калибровка… не шумите';
-    else txt = 'Уровень: ' + pct + '%' + (m.active ? ' · звук есть' : '');
+    else txt = 'Уровень ' + pct + '% (' + Math.round(m.db) + ' дБ) · порог ' + Math.round(m.thresholdDb) + ' дБ' + (m.active ? ' · звук есть ✓' : '');
     setText(meterText, txt);
+    var pillCls = 'mic-pill' + (m.mode === 'manual' ? ' manual' : m.micOn ? (m.active ? ' on live' : ' on') : '');
+    setCls(micPill, pillCls);
+    setText(micPillText, m.mode === 'manual' ? 'Без микрофона' : !m.micOn ? 'Микрофон выкл.' : m.calibrating ? 'Калибровка…' : m.active ? 'Слышу Вас' : 'Микрофон вкл.');
+    micPillBar.style.width = (m.mode === 'mic' && m.micOn ? m.level * 100 : 0).toFixed(1) + '%';
   }
 
   /* ---------- общая логика состояния ввода ---------- */
@@ -295,7 +307,7 @@
         if (!m.active) needRelease = false;
         msg = 'Доска готова! Вдохните — и красим следующую'; kind = 'good';
       } else if (m.active) {
-        var k = m.tooLoudSpike ? 0.35 : 1;
+        var k = 1; // громкий выдох не блокирует покраску — только мягкая подсказка
         cur = Math.min(1, cur + dt / target * k);
         if (m.tooLoudSpike) { kind = 'warn'; msg = 'Слишком резко — выдыхайте мягче'; } else { kind = 'good'; msg = 'Ровный выдох — красим!'; }
         if (m.continuousDuration > sessionBest) sessionBest = m.continuousDuration;
@@ -366,6 +378,7 @@
     var svg = $('candleSvg'), SEEDS = 18, CX = 160, WICK_Y = 176, DX = 520, DY = 138;
     var flameMove, flame, glow, seedEls = [], fly, flying = [];
     var ang = 0, seedClock = 0, gone = 0, statusEl = $('candleStatus'), lastStatus = '';
+    var smokeLayer, smokes = [], out = false, outTimer = 0, strongT = 0, fsize = 1;
 
     function drawSeed(parent) {
       svgEl('line', { x1: 0, y1: 0, x2: 34, y2: 0, stroke: 'var(--muted)', 'stroke-width': 1.4, 'stroke-linecap': 'round' }, parent);
@@ -401,6 +414,7 @@
       }
       svgEl('circle', { cx: 0, cy: 0, r: 9, fill: '#b99a6b', stroke: '#8d7248', 'stroke-width': 1.5 }, head);
       fly = svgEl('g', {}, svg);
+      smokeLayer = svgEl('g', {}, svg);
     }
     function launch(i) {
       var s = seedEls[i]; if (s.gone) return;
@@ -420,33 +434,57 @@
     }
     function setStatus(kind, text) { if (lastStatus !== kind + text) { lastStatus = kind + text; statusEl.className = 'status ' + kind; statusEl.textContent = text; } }
 
+    function puff() {
+      for (var k = 0; k < 7; k++) {
+        var el = svgEl('circle', { cx: CX, cy: WICK_Y - 6, r: 5, fill: '#9aa3a6', opacity: .55 }, smokeLayer);
+        smokes.push({ el: el, x: CX + (Math.random() - .5) * 8, y: WICK_Y - 6 - k * 4, vx: (Math.random() - .3) * 26, vy: -(30 + Math.random() * 30), r: 4 + Math.random() * 4, life: 0, max: 1.6 + Math.random() });
+      }
+    }
+    function stepSmoke(dt) {
+      for (var k = smokes.length - 1; k >= 0; k--) {
+        var s = smokes[k];
+        s.life += dt; s.x += s.vx * dt; s.y += s.vy * dt; s.r += 9 * dt;
+        s.el.setAttribute('cx', s.x.toFixed(1)); s.el.setAttribute('cy', s.y.toFixed(1)); s.el.setAttribute('r', s.r.toFixed(1));
+        s.el.setAttribute('opacity', Math.max(0, .55 * (1 - s.life / s.max)).toFixed(2));
+        if (s.life >= s.max) { smokeLayer.removeChild(s.el); smokes.splice(k, 1); }
+      }
+    }
     function frame(m) {
-      var dt = m.dt || 1 / 60, kind = 'idle', msg, target;
+      var dt = m.dt || 1 / 60, kind = 'idle', msg, target = 0;
       var ready = !needMic(m) && !m.calibrating;
+      var st = m.strength || 0, strong = false;
       if (!ready) {
         msg = m.calibrating ? 'Калибровка тишины… помолчите пару секунд' : 'Нажмите «Включить микрофон»';
         target = Math.sin(m.t / 900) * 2;
-      } else if (m.active && m.tooLoudSpike) {
-        kind = 'warn'; msg = 'Слишком резко — пламя дрожит. Выдыхайте мягче';
-        target = (Math.random() < 0.5 ? -1 : 1) * (22 + Math.random() * 22);
+      } else if (out) {
+        kind = 'warn'; msg = 'Слишком сильно — свеча погасла. Сейчас зажжётся снова, выдыхайте мягче';
+        if (m.active) outTimer = Math.max(outTimer, 0.6); else outTimer -= dt;
+        if (outTimer <= 0) { out = false; }
       } else if (m.active) {
-        kind = 'good'; msg = 'Ровный выдох — пламя наклонилось. Держите!';
-        target = 10 + 28 * clamp((m.level - m.threshold) / 0.45, 0, 1);
-        seedClock += dt;
-        var want = Math.min(SEEDS, Math.floor(seedClock / 0.35));
+        strong = st > 0.85 || m.tooLoudSpike;
+        strongT = strong ? strongT + dt : Math.max(0, strongT - dt * 2);
+        target = 6 + 46 * st + (strong ? (Math.random() - .5) * 14 : 0);
+        if (strongT > 0.7) { out = true; outTimer = 1.6; strongT = 0; puff(); }
+        if (strong) { kind = 'warn'; msg = 'Сильно! Пламя вот-вот погаснет — выдыхайте мягче'; }
+        else { kind = 'good'; msg = 'Ровный выдох — пламя наклонилось. Держите!'; }
+        seedClock += dt * (0.6 + 1.4 * st);
+        var want = Math.min(SEEDS, Math.floor(seedClock / 0.3));
         for (var i = 0; i < want; i++) launch(i);
       } else {
-        msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте на свечу' : 'Сделайте мягкий ровный выдох на свечу';
+        strongT = 0;
+        msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте на свечу' : 'Подуйте на свечу мягко и ровно';
         target = Math.sin(m.t / 700) * 2.5;
       }
-      var spike = ready && m.active && m.tooLoudSpike;
-      ang = lerp(ang, target, smoothK(dt, spike ? 0.03 : 0.16));
-      var sy = 1 - 0.18 * Math.abs(ang) / 38, sx = 1 + 0.08 * Math.abs(ang) / 38;
-      flame.setAttribute('transform', 'rotate(' + ang.toFixed(1) + ') scale(' + sx.toFixed(3) + ' ' + sy.toFixed(3) + ')');
-      glow.setAttribute('opacity', (0.28 - Math.abs(ang) / 160 + (spike ? Math.random() * 0.1 : 0)).toFixed(2));
+      if (!ready) out = false;
+      ang = lerp(ang, out ? 0 : target, smoothK(dt, strong ? 0.04 : 0.12));
+      fsize = lerp(fsize, out ? 0 : 1, smoothK(dt, out ? 0.05 : 0.35));
+      var sy = (1 - 0.22 * Math.abs(ang) / 52) * fsize, sx = (1 + 0.1 * Math.abs(ang) / 52) * fsize;
+      flame.setAttribute('transform', 'rotate(' + ang.toFixed(1) + ') scale(' + Math.max(sx, 0.001).toFixed(3) + ' ' + Math.max(sy, 0.001).toFixed(3) + ')');
+      glow.setAttribute('opacity', (Math.max(0, 0.28 - Math.abs(ang) / 220) * fsize).toFixed(2));
       glow.setAttribute('cx', (CX + ang * 0.9).toFixed(1));
       setStatus(kind, msg);
       stepFly(dt, m.t);
+      stepSmoke(dt);
 
       if (ready && m.active) {
         if (m.continuousDuration > stats.bestCandle) { stats.bestCandle = m.continuousDuration; saveSoon(); }
@@ -526,7 +564,7 @@
       long: ['Я спокойно делаю вдох, мягко начинаю говорить, и воздуха мне хватает до самого конца этой фразы.', 'Когда я говорю не торопясь, слова получаются чёткими, голос звучит ровно, а дыхание помогает мне.', 'Вечером я люблю гулять по тихой улице, слушать шаги и думать о том, что день прошёл хорошо.', 'Если я чувствую напряжение, то делаю паузу, расслабляю плечи, вдыхаю и продолжаю говорить плавно.']
     };
     var MS = { slow: 360, mid: 280, fast: 215 };
-    var idx = 0, state = 'idle', raf = 0, t0 = 0, words = [], starts = [], speakT = 0, lastIdx = -1;
+    var idx = 0, state = 'idle', words = [], starts = [], speakT = 0, lastIdx = -1, clock = 0, inhaleLeft = 0, waitT = 0;
     var acc = { s: 0, v: 0, t: 0 };
     var textEl = $('phraseText'), cueEl = $('phraseCue'), resEl = $('phraseResult'), startBtn = $('phraseStart');
     var barEl = $('phSmoothBar'), valEl = $('phSmoothVal'), hintEl = $('phSmoothHint');
@@ -543,43 +581,33 @@
       });
       var t = 0; starts = [];
       words.forEach(function (w) { starts.push(t); t += syl(w.text) * MS[settings.pace]; if (/[,;:]$/.test(w.text)) t += 450; });
-      speakT = t; lastIdx = -1;
+      speakT = t; lastIdx = -1; clock = 0;
     }
+    function cue(text, cls) { setCls(cueEl, 'cue' + (cls ? ' ' + cls : '')); setText(cueEl, text); }
     function cancel() {
-      cancelAnimationFrame(raf); raf = 0;
-      if (state !== 'idle') { state = 'idle'; startBtn.textContent = 'Старт'; setCls(cueEl, 'cue'); setText(cueEl, 'Нажмите «Старт»'); render(); }
+      if (state !== 'idle') { state = 'idle'; startBtn.textContent = 'Старт'; cue('Нажмите «Старт»'); render(); }
     }
     function finish() {
-      state = 'idle'; startBtn.textContent = 'Старт'; setCls(cueEl, 'cue'); setText(cueEl, 'Готово!');
+      state = 'idle'; startBtn.textContent = 'Старт'; cue('Готово!');
       words.forEach(function (w) { w.el.className = 'w done'; });
-      var msg = 'Фраза произнесена за ' + fmtSec(speakT / 1000) + '.';
-      if (engine.micOn && acc.t > 0.2) msg += ' Ровность: ' + Math.round(acc.s / Math.max(0.01, acc.v)) + '%, звук был ' + Math.round(acc.v / acc.t * 100) + '% времени — чем ближе к 100%, тем плавнее.';
-      else msg += ' Возьмите следующую фразу, когда будете готовы.';
+      var msg;
+      if (settings.mode === 'mic' && acc.t > 0.2) {
+        msg = 'Фраза прочитана: звук шёл ' + fmtSec(acc.v) + ', ровность ' + Math.round(acc.s / Math.max(0.01, acc.v)) + '%.';
+        if (waitT > 0.6) msg += ' Пауз по ходу: ' + fmtSec(waitT) + ' — попробуйте прочитать на одном плавном выдохе.';
+        else msg += ' Отлично — без пауз!';
+      } else msg = 'Фраза прочитана в автотемпе за ' + fmtSec(speakT / 1000) + '. Возьмите следующую, когда будете готовы.';
       resEl.textContent = msg;
-    }
-    function tick(ts) {
-      var el = ts - t0;
-      if (state === 'inhale') {
-        var left = 2 - el / 1000;
-        if (left <= 0) { state = 'speak'; t0 = ts; setCls(cueEl, 'cue'); setText(cueEl, 'Выдох — читаем плавно'); acc = { s: 0, v: 0, t: 0 }; }
-        else setText(cueEl, 'Вдох… ' + Math.ceil(left));
-      } else if (state === 'speak') {
-        var i = -1, k;
-        for (k = 0; k < starts.length; k++) if (el >= starts[k]) i = k;
-        if (i !== lastIdx) {
-          lastIdx = i;
-          words.forEach(function (w, n) { w.el.className = 'w' + (n < i ? ' done' : n === i ? ' now' : ''); });
-        }
-        if (el >= speakT + 250) { finish(); return; }
-      }
-      raf = requestAnimationFrame(tick);
     }
     function start() {
       if (state !== 'idle') { cancel(); return; }
+      if (settings.mode === 'mic' && !engine.micOn) {
+        resEl.textContent = 'Сначала включите микрофон (кнопка выше): слова будут подсвечиваться только пока звучит Ваш голос или выдох. Без микрофона выберите режим «Без микрофона» — тогда фраза пойдёт в автотемпе.';
+        return;
+      }
       render(); resEl.textContent = '';
-      state = 'inhale'; t0 = performance.now(); setCls(cueEl, 'cue inhale'); setText(cueEl, 'Вдох… 2');
+      acc = { s: 0, v: 0, t: 0 }; waitT = 0;
+      state = 'inhale'; inhaleLeft = 2; cue('Вдох… 2', 'inhale');
       startBtn.textContent = 'Стоп';
-      raf = requestAnimationFrame(tick);
     }
     startBtn.addEventListener('click', start);
     $('phraseNext').addEventListener('click', function () { cancel(); idx = (idx + 1) % list().length; render(); resEl.textContent = ''; });
@@ -590,16 +618,34 @@
 
     function frame(m) {
       var dt = m.dt || 1 / 60;
-      var live = m.mode === 'mic' && m.micOn;
+      var micMode = m.mode === 'mic';
+      var live = micMode && m.micOn;
       if (live) {
         var sc = m.active ? m.smoothnessScore : 0;
-        barEl.style.width = sc + '%'; setText(valEl, m.active ? sc + '%' : 'пауза');
-        setText(hintEl, 'Чем ровнее и непрерывнее звук голоса — тем выше шкала. Резкие рывки и паузы её снижают.');
-        if (state === 'speak') { acc.t += dt; if (m.active) { acc.v += dt; acc.s += m.smoothnessScore * dt; } }
+        barEl.style.width = sc + '%'; setText(valEl, m.active ? sc + '%' : 'тишина');
+        setText(hintEl, 'Слова идут только пока звучит Ваш голос/выдох. Чем ровнее и непрерывнее звук — тем выше шкала.');
       } else {
         barEl.style.width = '0%'; setText(valEl, '—');
-        setText(hintEl, m.mode === 'manual' ? 'В режиме без микрофона ровность не измеряется — просто читайте по подсветке.' : 'Включите микрофон, чтобы видеть ровность речи в реальном времени.');
+        setText(hintEl, micMode ? 'Включите микрофон: фраза будет двигаться только под Ваш голос, а шкала покажет ровность.' : 'Режим без микрофона: фраза идёт в автотемпе, ровность не измеряется.');
       }
+      if (state === 'idle') return;
+      if (micMode && !m.micOn) { cancel(); resEl.textContent = 'Микрофон выключен — упражнение остановлено.'; return; }
+      if (state === 'inhale') {
+        inhaleLeft -= dt;
+        if (inhaleLeft <= 0) { state = 'speak'; clock = 0; }
+        else { cue('Вдох… ' + Math.ceil(inhaleLeft), 'inhale'); return; }
+      }
+      var voice = micMode ? (m.active && !m.calibrating) : true;
+      if (voice) { clock += dt * 1000; cue(micMode ? 'Слышу — читаем плавно' : 'Выдох — читаем плавно (автотемп)'); }
+      else { waitT += clock > 0 ? dt : 0; cue(clock > 0 ? 'Пауза — жду Ваш голос / выдох…' : 'Жду Ваш голос / выдох…', 'wait'); }
+      if (live) { acc.t += dt; if (m.active) { acc.v += dt; acc.s += m.smoothnessScore * dt; } }
+      var i = -1;
+      for (var k = 0; k < starts.length; k++) if (clock > starts[k]) i = k;
+      if (i !== lastIdx) {
+        lastIdx = i;
+        words.forEach(function (w, n) { w.el.className = 'w' + (n < i ? ' done' : n === i ? ' now' : ''); });
+      }
+      if (clock >= speakT + 200) finish();
     }
     return { cancel: cancel, frame: frame };
   })();
