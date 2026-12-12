@@ -6,7 +6,7 @@
 
   var DB_MIN = -65, DB_MAX = -10;           // шкала индикатора: -65 дБ .. -10 дБ → 0..100%
   var THR_DB_MIN = -62, THR_DB_MAX = -15;   // диапазон порога (чувствительность 100 → -62 дБ, 0 → -15 дБ)
-  var HYST_DB = 3;                          // гистерезис: выключение на 3 дБ ниже порога
+  var HYST_DB = 4.5;                          // гистерезис: выключение на 3 дБ ниже порога
   var GRACE_MS = 200;                       // «окно прощения» по умолчанию; «Красим забор» ставит 0 (мгновенно)
   // --- фильтр «только дыхание»: отсекаем клавиши, щелчки мыши, хлопки, стук по столу ---
   var CREST_MAX = 5.2;                      // пик/RMS: у щелчков > 5, у шума выдоха ~3–4.5
@@ -15,7 +15,7 @@
   var HF_MIN = 0.03, FLAT_MIN = 0.25, HF_FLAT_MIN = 0.01; // доля энергии > 1 кГц / спектральная плоскость (шум воздуха)
   var JUMP_DB = 16;                         // резкий скачок за кадр → импульс
   var CAL_SKIP_MS = 400;                    // отбрасываем щелчок/стук нажатия в начале калибровки
-  var SPIKE_DB = -9;                        // только экстремальный уровень / клиппинг
+  var SPIKE_DB = -3;                        // только экстремальный уровень / клиппинг
   var SPIKE_HOLD_MS = 400;
   var MANUAL_LEVEL = 0.6, MANUAL_THRESHOLD = 0.3;
   var WINDOW = 45;
@@ -52,6 +52,10 @@
     this.micOn = false;
     this.sensitivity = 60;
     this.thresholdDb = thrDbFromSensitivity(60);
+    this.noiseDb = null;
+    this.breathDb = null;
+    this.corridorTopDb = null;
+    this._spikeMs = 0;
     this.manualHold = false;
     this.subs = []; this.interruptSubs = []; this.statusSubs = [];
     this.calibration = null;
@@ -117,7 +121,7 @@
       try {
         // noiseSuppression:false критично — иначе браузер вырезает ровное «ффф/шшш» как фон.
         // autoGainControl:true — тихое дыхание усиливается и уверенно видно.
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
       } catch (e1) {
         var n1 = e1 && e1.name;
         if (n1 === 'NotAllowedError' || n1 === 'SecurityError' || n1 === 'PermissionDeniedError' || n1 === 'NotFoundError' || n1 === 'DevicesNotFoundError') throw e1;
@@ -164,17 +168,57 @@
   BreathEngine.prototype.setSensitivity = function (s) {
     this.sensitivity = clamp(+s || 0, 0, 100);
     this.thresholdDb = thrDbFromSensitivity(this.sensitivity);
+    if (this.corridorTopDb != null && this.corridorTopDb < this.thresholdDb + 12) this.corridorTopDb = clamp(this.thresholdDb + 14, -30, -4);
   };
   BreathEngine.prototype.getThresholdLevel = function () { return this.mode === 'manual' ? MANUAL_THRESHOLD : dbToLevel(this.thresholdDb); };
+  BreathEngine.prototype.getCorridorTopDb = function () {
+    if (this.corridorTopDb != null) return this.corridorTopDb;
+    return clamp(this.thresholdDb + 18, -32, -4);
+  };
+  BreathEngine.prototype.getCorridorTopLevel = function () {
+    return this.mode === 'manual' ? 0.92 : dbToLevel(this.getCorridorTopDb());
+  };
+  BreathEngine.prototype.setCalibration = function (noiseDb, breathDb) {
+    if (typeof noiseDb === 'number' && isFinite(noiseDb)) this.noiseDb = noiseDb;
+    if (typeof breathDb === 'number' && isFinite(breathDb) && this.noiseDb != null && breathDb > this.noiseDb + 3) {
+      this.breathDb = breathDb;
+      var span = breathDb - this.noiseDb;
+      this.thresholdDb = clamp(this.noiseDb + Math.max(5, span * 0.35), THR_DB_MIN, breathDb - 3);
+      this.corridorTopDb = clamp(breathDb + Math.max(9, span * 0.45), this.thresholdDb + 12, -4);
+      this.sensitivity = sensitivityFromThrDb(this.thresholdDb);
+    } else {
+      this.breathDb = null;
+      this.corridorTopDb = null;
+    }
+  };
+  BreathEngine.prototype.cancelCalibration = function () {
+    if (this.calibration) {
+      var c = this.calibration; this.calibration = null;
+      if (c.reject) c.reject(new Error('Калибровка отменена.'));
+    }
+  };
 
-  /* Калибровка тишины: 2 с; первые 400 мс отбрасываются, шум = медиана (устойчиво к щелчку/кашлю). */
-  BreathEngine.prototype.calibrate = function (ms, onProgress) {
+  /* Шаг 1 калибровки — тишина (2 с; первые 400 мс отбрасываются). */
+  BreathEngine.prototype.calibrateSilence = function (ms, onProgress) {
     var self = this;
     ms = ms || 2000;
     return new Promise(function (resolve, reject) {
       if (!self.micOn) { reject(new Error('Сначала включите микрофон.')); return; }
       self._resetSignal();
-      self.calibration = { start: performance.now(), ms: ms, samples: [], onProgress: onProgress, resolve: resolve, reject: reject };
+      self.calibration = { kind: 'silence', start: performance.now(), ms: ms, samples: [], onProgress: onProgress, resolve: resolve, reject: reject };
+      self._ensureLoop();
+    });
+  };
+  BreathEngine.prototype.calibrate = BreathEngine.prototype.calibrateSilence;
+
+  /* Шаг 2 калибровки — ровный рабочий выдох (3 с): настраивает и порог, и верхнюю границу зелёного коридора. */
+  BreathEngine.prototype.calibrateBreath = function (noiseDb, ms, onProgress) {
+    var self = this;
+    ms = ms || 3000;
+    return new Promise(function (resolve, reject) {
+      if (!self.micOn) { reject(new Error('Сначала включите микрофон.')); return; }
+      self._resetSignal();
+      self.calibration = { kind: 'breath', noiseDb: typeof noiseDb === 'number' ? noiseDb : (self.noiseDb != null ? self.noiseDb : -55), start: performance.now(), ms: ms, samples: [], onProgress: onProgress, resolve: resolve, reject: reject };
       self._ensureLoop();
     });
   };
@@ -259,7 +303,7 @@
       }
     }
     this._raw = rawLevel;
-    var tau = rawLevel > this._level ? 0.03 : 0.025;   // сверхбыстрый спад: прервали выдох — уровень падает сразу
+    var tau = rawLevel > this._level ? 0.035 : 0.055;  // плавная огибающая без микропровалов кадра
     this._level += (rawLevel - this._level) * (1 - Math.exp(-dt / tau));
     if (this._level < 0.0005) this._level = 0;
     this._db = DB_MIN + this._level * (DB_MAX - DB_MIN);
@@ -268,17 +312,37 @@
     if (cal) {
       calibrating = true;
       var el = now - cal.start;
-      if (el > CAL_SKIP_MS) cal.samples.push(rawDb);
+      var skipMs = cal.kind === 'breath' ? 350 : CAL_SKIP_MS;
+      if (el > skipMs) cal.samples.push(rawDb);
       var p = clamp(el / cal.ms, 0, 1);
-      if (cal.onProgress) { try { cal.onProgress(p); } catch (e) { /* ignore */ } }
+      if (cal.onProgress) { try { cal.onProgress(p, this._level, rawDb); } catch (e) { /* ignore */ } }
       if (p >= 1) {
-        var med = percentile(cal.samples, 0.4);
-        var p80 = percentile(cal.samples, 0.8);
-        var thr = clamp(Math.max(med + 8, p80 + 3), THR_DB_MIN, -25);
-        this.thresholdDb = thr;
-        this.sensitivity = sensitivityFromThrDb(thr);
         this.calibration = null; calibrating = false;
-        cal.resolve({ noiseDb: med, thresholdDb: thr, sensitivity: this.sensitivity, samples: cal.samples.length });
+        if (cal.kind === 'breath') {
+          var nDb = cal.noiseDb;
+          var valid = cal.samples.filter(function (v) { return v > nDb + 3; });
+          if (valid.length < 10) {
+            cal.resolve({ ok: false, reason: 'no-breath', noiseDb: nDb, samples: valid.length });
+          } else {
+            var bDb = percentile(valid, 0.6);
+            if (bDb < nDb + 4) {
+              cal.resolve({ ok: false, reason: 'no-breath', noiseDb: nDb, breathDb: bDb, samples: valid.length });
+            } else {
+              this.setCalibration(nDb, bDb);
+              cal.resolve({ ok: true, noiseDb: nDb, breathDb: bDb, thresholdDb: this.thresholdDb, corridorTopDb: this.corridorTopDb, sensitivity: this.sensitivity, samples: valid.length });
+            }
+          }
+        } else {
+          var med = percentile(cal.samples, 0.5);
+          var p80 = percentile(cal.samples, 0.8);
+          var thr = clamp(Math.max(med + 7, p80 + 3), THR_DB_MIN, -25);
+          this.noiseDb = med;
+          this.breathDb = null;
+          this.corridorTopDb = null;
+          this.thresholdDb = thr;
+          this.sensitivity = sensitivityFromThrDb(thr);
+          cal.resolve({ ok: true, noiseDb: med, p80: p80, thresholdDb: thr, sensitivity: this.sensitivity, samples: cal.samples.length });
+        }
       }
     }
 
@@ -324,7 +388,7 @@
       } else {
         // во время выдоха единичный «пик» не прерывает его; громкость и спектр — да
         // мгновенно: сырой уровень кадра упал ниже порога выключения → выдох прерван в этом же кадре
-        loud = loud && rawLevel > offLevel && (spectralOk || !impulsive);
+        loud = loud && this._level > offLevel && (spectralOk || !impulsive);
       }
     } else if (!loud) {
       if (this._onsetMs > 0 && this._onsetMs < (this.profile === 'breath' ? ONSET_MS : 60) && !this._active) this._filteredUntil = now + 900; // короткий всплеск — не выдох
@@ -335,7 +399,7 @@
     this._above = loud;
     if (this._above) this._lastAboveAt = now;
 
-    if (!manual && !calibrating && this.micOn && (rawDb > SPIKE_DB || peak > 0.99)) this._spikeUntil = now + SPIKE_HOLD_MS;
+    if (!manual && !calibrating && this.micOn && (rawDb > SPIKE_DB || peak > 0.995)) { this._spikeMs += dt * 1000; if (this._spikeMs >= 120) this._spikeUntil = now + SPIKE_HOLD_MS; } else { this._spikeMs = Math.max(0, this._spikeMs - dt * 2000); }
     var spike = now < this._spikeUntil;
 
     var act = this._above || (this._active && (now - this._lastAboveAt) <= this.graceMs);
@@ -383,7 +447,7 @@
     return {
       mode: this.mode, micOn: this.micOn, ctxState: this.ctx ? this.ctx.state : 'none',
       level: this._level, rawLevel: this._raw, db: this._db,
-      threshold: thrLevel, thresholdDb: manual ? null : this.thresholdDb,
+      threshold: thrLevel, thresholdDb: manual ? null : this.thresholdDb, breathDb: manual ? null : this.breathDb, corridorTopDb: manual ? null : this.getCorridorTopDb(), corridorTopLevel: this.getCorridorTopLevel(),
       // насколько сигнал выше порога: 0 у порога, 1 — сильный выдох (~+25 дБ)
       strength: this._active ? clamp((this._level - thrLevel) / (manual ? 0.5 : 25 / (DB_MAX - DB_MIN)), 0, 1) : 0,
       aboveThreshold: this._above, active: this._active, isBreath: this._active, transientFiltered: false, features: null,

@@ -22,9 +22,9 @@
              set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } } };
   var settings = Object.assign({ mode: 'mic', target: 6, strict: 'mid', sens: 50, preset: '4-2-6', len: 'short', pace: 'slow' }, LS.get('rt.settings', {}));
   if (settings.v !== 2 && settings.v !== 3) { settings.sens = 60; }
-  if ((settings.v | 0) < 4) settings.speech = 'voice';
-  settings.v = 4;
-  if (!settings.speech) settings.speech = 'voice';
+  if ((settings.v | 0) < 8 || settings.speech === 'voice') settings.speech = 'sr';
+  settings.v = 8;
+  if (settings.speech !== 'sr' && settings.speech !== 'auto') settings.speech = 'sr';
   if (!settings.sailTarget) settings.sailTarget = 8;
   if (!settings.fric) settings.fric = 'С-с-с';
   if (!settings.sound) settings.sound = 'А';
@@ -95,7 +95,7 @@
 
   var MIC_TABS = { paint: 1, candle: 1, sail: 1, wave: 1 };
   function isSpeechTab(n) { return n === 'phrases' || n === 'story'; }
-  function usesMic(n) { return !!MIC_TABS[n] || (isSpeechTab(n) && settings.speech === 'voice'); }
+  function usesMic(n) { return !!MIC_TABS[n]; }
   var micWasOn = false;
   var liveStrip = $('liveStrip'), micOverlay = $('micOverlay'), parking = $('parking'), corridorEl = $('corridor');
   function placeStrip() {
@@ -119,8 +119,8 @@
     if (name !== 'phrases') Phrases.cancel();
     if (name !== 'story') Story.pause();
     engine.setProfile(name === 'paint' || name === 'candle' || name === 'sail' ? 'breath' : 'voice');
-    engine.setGraceMs(name === 'paint' || name === 'sail' ? 0 : name === 'candle' ? 80 : 120);
-    corridorEl.hidden = name !== 'sail';
+    engine.setGraceMs(name === 'paint' || name === 'sail' ? 65 : name === 'candle' ? 90 : 120);
+    corridorEl.hidden = !(name === 'sail' || engine.breathDb != null);
     if (isSpeechTab(prev) && !isSpeechTab(name)) Speech.stop();
     if (isSpeechTab(name) && !usesMic(name) && engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
     if (usesMic(name) && micWasOn && settings.mode === 'mic' && !engine.micOn) { micWasOn = false; startMic(true); }
@@ -202,23 +202,116 @@
     startMic(false);
   });
   micOverlay.addEventListener('click', function (e) { e.stopPropagation(); startMic(false); });
-  function runCalibration(auto) {
-    if (!engine.micOn) return;
-    calBtn.disabled = true;
-    showMsg((auto ? 'Микрофон включён. ' : '') + 'Калибровка: помолчите 2 секунды…', true);
-    engine.calibrate(2000, function (p) { calBtn.textContent = 'Калибровка… ' + Math.round(p * 100) + '%'; }).then(function (r) {
-      calBtn.textContent = 'Калибровка тишины (2 с)'; calBtn.disabled = !engine.micOn;
-      sens.value = r.sensitivity; sensOut.textContent = r.sensitivity; settings.sens = r.sensitivity; saveSettings();
-      showMsg('Готово: порог настроен (' + Math.round(r.thresholdDb) + ' дБ). При необходимости подправьте чувствительность.', true);
+  var calOverlay = $('calOverlay'), calStep1 = $('calStep1'), calStep2 = $('calStep2');
+  var calRingArc = $('calRingArc'), calNum = $('calNum'), calCheck = $('calCheck');
+  var calTitle = $('calTitle'), calSub = $('calSub'), calLiveWrap = $('calLiveWrap'), calLiveBar = $('calLiveBar');
+  var calActions = $('calActions'), calRetry = $('calRetry'), calSkip = $('calSkip');
+  var CAL_CIRC = 213.6, calNoiseDb = -55, calCloseT = 0;
+
+  function placeCalOverlay(show) {
+    if (!calOverlay) return;
+    if (show) {
+      var sc = $('tab-' + tab).querySelector('.scene');
+      if (sc && calOverlay.parentNode !== sc) sc.appendChild(calOverlay);
+      calOverlay.hidden = false;
+    } else {
+      calOverlay.hidden = true;
+    }
+  }
+  function setRing(p, cls, numText, showCheck) {
+    calRingArc.setAttribute('stroke-dashoffset', (CAL_CIRC * (1 - clamp(p, 0, 1))).toFixed(1));
+    calRingArc.setAttribute('class', 'cal-ring-arc' + (cls ? ' ' + cls : ''));
+    calNum.hidden = !!showCheck;
+    if (!showCheck) calNum.textContent = numText;
+    calCheck.hidden = !showCheck;
+  }
+  function finishCalOverlay(msg, saveBreath) {
+    calStep1.className = 'cal-step is-done'; calStep2.className = 'cal-step is-done';
+    calLiveWrap.hidden = true; calActions.hidden = true;
+    setRing(1, 'done', '', true);
+    calTitle.textContent = 'Готово — коридор настроен';
+    calSub.textContent = msg;
+    calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+    sens.value = engine.sensitivity; sensOut.textContent = engine.sensitivity;
+    settings.sens = engine.sensitivity;
+    settings.noiseDb = engine.noiseDb;
+    settings.breathDb = saveBreath ? engine.breathDb : null;
+    saveSettings();
+    corridorEl.hidden = !(tab === 'sail' || engine.breathDb != null);
+    showMsg(msg, true);
+    clearTimeout(calCloseT);
+    calCloseT = setTimeout(function () { placeCalOverlay(false); }, 850);
+  }
+  function runCalStep2() {
+    if (!engine.micOn) { placeCalOverlay(false); return; }
+    calStep1.className = 'cal-step is-done'; calStep2.className = 'cal-step is-on';
+    calTitle.textContent = 'Спокойно выдохните «ф-ф-ф»';
+    calSub.textContent = 'Запоминаем силу Вашего ровного выдоха';
+    calLiveWrap.hidden = false; calActions.hidden = true; calLiveBar.style.width = '0%';
+    setRing(0, 'step2', '3', false);
+    engine.calibrateBreath(calNoiseDb, 3000, function (p, lv) {
+      var left = Math.max(1, Math.ceil((1 - p) * 3));
+      setRing(p, 'step2', String(left), false);
+      calLiveBar.style.width = Math.round(clamp(lv * 100, 0, 100)) + '%';
+      calBtn.textContent = 'Шаг 2/2… ' + Math.round(p * 100) + '%';
+    }).then(function (r) {
+      if (!r.ok) {
+        calTitle.textContent = 'Выдох не удалось поймать';
+        calSub.textContent = 'Поднесите микрофон чуть ближе и выдохните «ф-ф-ф» ровнее';
+        calLiveBar.style.width = '0%';
+        calActions.hidden = false;
+        calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+        return;
+      }
+      finishCalOverlay('Порог ' + Math.round(r.thresholdDb) + ' дБ · Ваш выдох ' + Math.round(r.breathDb) + ' дБ', true);
     }, function (err) {
-      calBtn.textContent = 'Калибровка тишины (2 с)'; calBtn.disabled = !engine.micOn;
+      placeCalOverlay(false);
+      calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
       showMsg(err && err.message ? err.message : 'Не удалось выполнить калибровку.');
     });
   }
+  function runCalibration(auto) {
+    if (!engine.micOn) return;
+    if (auto && settings.breathDb != null && settings.noiseDb != null) {
+      engine.setCalibration(settings.noiseDb, settings.breathDb);
+      sens.value = engine.sensitivity; sensOut.textContent = engine.sensitivity;
+      corridorEl.hidden = !(tab === 'sail' || engine.breathDb != null);
+      showMsg('Микрофон включён (используется сохранённая калибровка).', true);
+      return;
+    }
+    clearTimeout(calCloseT);
+    openDrawer(false);
+    calBtn.disabled = true;
+    calStep1.className = 'cal-step is-on'; calStep2.className = 'cal-step';
+    calTitle.textContent = 'Помолчите 2 секунды';
+    calSub.textContent = 'Замеряем фон комнаты';
+    calLiveWrap.hidden = true; calActions.hidden = true;
+    setRing(0, '', '2', false);
+    placeCalOverlay(true);
+    showMsg('Калибровка: шаг 1 — тишина (2 с)…', true);
+    engine.calibrateSilence(2000, function (p) {
+      var left = Math.max(1, Math.ceil((1 - p) * 2));
+      setRing(p, '', String(left), false);
+      calBtn.textContent = 'Шаг 1/2… ' + Math.round(p * 100) + '%';
+    }).then(function (r) {
+      calNoiseDb = r.noiseDb;
+      runCalStep2();
+    }, function (err) {
+      placeCalOverlay(false);
+      calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+      showMsg(err && err.message ? err.message : 'Не удалось выполнить калибровку.');
+    });
+  }
+  calRetry.addEventListener('click', function () { runCalStep2(); });
+  calSkip.addEventListener('click', function () {
+    finishCalOverlay('Порог настроен по тишине (' + Math.round(engine.thresholdDb) + ' дБ).', false);
+  });
   calBtn.addEventListener('click', function () { runCalibration(false); });
   engine.onStatus(function (t) { showMsg(t); openDrawer(true); });
   sens.addEventListener('input', function () { sensOut.textContent = sens.value; engine.setSensitivity(sens.value); settings.sens = +sens.value; saveSettings(); });
-  sens.value = settings.sens; sensOut.textContent = settings.sens; engine.setSensitivity(settings.sens);
+  if (settings.noiseDb != null && settings.breathDb != null) engine.setCalibration(settings.noiseDb, settings.breathDb);
+  else engine.setSensitivity(settings.sens);
+  sens.value = engine.sensitivity; sensOut.textContent = engine.sensitivity;
 
   function applyManual() { var on = holdDown || timerUntil > 0; engine.setManualHold(on); holdBtn.classList.toggle('is-down', on); holdBtn.setAttribute('aria-pressed', on ? 'true' : 'false'); }
   function timerSec() { return tab === 'sail' ? settings.sailTarget : settings.target; }
@@ -255,11 +348,13 @@
     var pct = Math.round(m.level * 100);
     meterFill.style.width = (m.level * 100).toFixed(1) + '%';
     meterThr.style.left = (m.threshold * 100).toFixed(1) + '%';
-    var over = tab === 'sail' && m.active && m.mode === 'mic' && m.db > m.thresholdDb + CORRIDOR_DB;
-    if (tab === 'sail') {
-      var cw = m.mode === 'manual' ? 40 : CORRIDOR_DB / 55 * 100;
-      corridorEl.style.left = (m.threshold * 100).toFixed(1) + '%';
-      corridorEl.style.width = Math.min(cw, 100 - m.threshold * 100).toFixed(1) + '%';
+    var topDb = m.corridorTopDb != null ? m.corridorTopDb : (m.thresholdDb + CORRIDOR_DB);
+    var over = tab === 'sail' && m.active && m.mode === 'mic' && m.db > topDb;
+    if (!corridorEl.hidden) {
+      var leftPct = m.threshold * 100;
+      var rightPct = m.mode === 'manual' ? Math.min(100, leftPct + 40) : Math.max(leftPct + 12, (m.corridorTopLevel || 0.8) * 100);
+      corridorEl.style.left = leftPct.toFixed(1) + '%';
+      corridorEl.style.width = Math.max(0, Math.min(100, rightPct) - leftPct).toFixed(1) + '%';
     }
     setCls(meter, 'meter' + (m.tooLoudSpike ? ' spike' : over ? ' warn' : m.active ? ' over' : ''));
     if (pct !== lastMeterNow) { lastMeterNow = pct; meter.setAttribute('aria-valuenow', pct); }
@@ -555,7 +650,7 @@
         if (m.active) outTimer = Math.max(outTimer, 0.6); else outTimer -= dt;
         if (outTimer <= 0) { out = false; }
       } else if (m.active) {
-        strong = st > 0.85 || m.tooLoudSpike;
+        strong = (m.mode === 'mic' && m.corridorTopDb != null ? m.db > m.corridorTopDb : st > 0.85) || m.tooLoudSpike;
         strongT = strong ? strongT + dt : Math.max(0, strongT - dt * 2);
         target = 6 + 46 * st + (strong ? (Math.random() - .5) * 14 : 0);
         if (strongT > 0.7) { out = true; outTimer = 1.6; strongT = 0; puff(); }
@@ -651,14 +746,30 @@
     return { stop: stop };
   })();
 
-  /* ==================== Распознавание речи (Web Speech API) ==================== */
+  /* ==================== Распознавание речи (Web Speech API + локальный Vosk WASM) ==================== */
   var Speech = (function () {
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    var rec = null, want = false, owner = null, base = 0, lastLen = 0, restarts = 0;
-    function supported() { return !!SR; }
+    var preferVosk = false;
+    try { preferVosk = sessionStorage.getItem('rt.asr') === 'vosk'; } catch (e) { /* ignore */ }
+    var rec = null, want = false, usingVosk = false, owner = null, base = 0, lastLen = 0, restarts = 0;
+    function hasVosk() { return !!(window.VoskASR && typeof window.VoskASR.start === 'function'); }
+    function supported() { return !!SR || hasVosk(); }
+    function startVosk(o) {
+      usingVosk = true; preferVosk = true;
+      try { sessionStorage.setItem('rt.asr', 'vosk'); } catch (e) { /* ignore */ }
+      if (rec) { try { rec.onend = null; rec.abort(); } catch (x) { /* ignore */ } rec = null; }
+      window.VoskASR.start({
+        onText: function (txt) { if (want && owner && owner.onText) owner.onText(txt); },
+        onProgress: function (p) { if (want && owner && owner.onProgress) owner.onProgress(p); },
+        onReady: function () { if (want && owner && owner.onReady) owner.onReady('vosk'); },
+        onError: function (msg, err) { want = false; usingVosk = false; if (owner && owner.onError) owner.onError(msg, err); }
+      });
+    }
     function start(o) {
-      owner = o; want = true; base = 0; lastLen = 0; restarts = 0;
+      owner = o; want = true; usingVosk = false; base = 0; lastLen = 0; restarts = 0;
       if (engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
+      if ((!SR || preferVosk) && hasVosk()) { startVosk(o); return; }
+      if (!SR) { want = false; if (owner && owner.onError) owner.onError('Распознавание речи не поддерживается.', 'not-supported'); return; }
       if (rec) { try { rec.onend = null; rec.abort(); } catch (x) { /* ignore */ } }
       rec = new SR();
       rec.lang = 'ru-RU'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
@@ -671,26 +782,45 @@
       rec.onerror = function (ev) {
         var err = ev && ev.error;
         if (err === 'no-speech' || err === 'aborted') return;
-        var msg = err === 'not-allowed' || err === 'service-not-allowed'
-          ? 'Доступ к микрофону для распознавания речи запрещён. Разрешите микрофон и распознавание речи в настройках браузера (iPhone: Настройки → Safari → Микрофон; также должна быть включена Siri/Диктовка).'
-          : err === 'network' ? 'Сервис распознавания речи браузера недоступен (нет связи). Проверьте интернет или включите режим «Автотемп».'
+        if ((err === 'network' || err === 'service-not-allowed' || err === 'language-not-supported') && hasVosk()) {
+          startVosk(owner);
+          return;
+        }
+        var msg = err === 'not-allowed'
+          ? 'Доступ к микрофону запрещён — разрешите его в браузере или выберите «Автотемп».'
           : err === 'audio-capture' ? 'Микрофон не найден или занят другим приложением.'
           : 'Ошибка распознавания речи: ' + err + '. Попробуйте ещё раз.';
         want = false;
         if (owner && owner.onError) owner.onError(msg, err);
       };
       rec.onend = function () {
+        if (usingVosk) return;
         if (want && restarts < 200) {
           restarts++; base = 0; lastLen = 0;
           if (owner && owner.onRestart) owner.onRestart();
-          try { rec.start(); } catch (x) { setTimeout(function () { if (want) { try { rec.start(); } catch (y) { /* ignore */ } } }, 250); }
+          try { rec.start(); } catch (x) { setTimeout(function () { if (want && !usingVosk) { try { rec.start(); } catch (y) { /* ignore */ } } }, 250); }
         } else if (owner && owner.onStop) owner.onStop();
       };
-      try { rec.start(); } catch (x) { want = false; if (owner && owner.onError) owner.onError('Не удалось запустить распознавание речи.'); }
+      try {
+        rec.start();
+        if (owner && owner.onReady) owner.onReady('native');
+      } catch (x) {
+        if (hasVosk()) { startVosk(owner); return; }
+        want = false;
+        if (owner && owner.onError) owner.onError('Не удалось запустить распознавание речи.', 'start-error');
+      }
     }
-    function resetBase() { base = lastLen; }
-    function stop() { want = false; if (rec) { try { rec.stop(); } catch (x) { /* ignore */ } } }
-    return { supported: supported, start: start, stop: stop, resetBase: resetBase, isOn: function () { return want; } };
+    function resetBase() {
+      if (usingVosk && hasVosk()) window.VoskASR.resetBase();
+      else base = lastLen;
+    }
+    function stop() {
+      want = false;
+      if (usingVosk && hasVosk()) window.VoskASR.stop();
+      usingVosk = false;
+      if (rec) { try { rec.onend = null; rec.stop(); } catch (x) { /* ignore */ } }
+    }
+    return { supported: supported, start: start, stop: stop, resetBase: resetBase, isOn: function () { return want; }, isVosk: function () { return usingVosk; } };
   })();
 
   /* ---------- сопоставление распознанных слов с текстом ---------- */
@@ -777,6 +907,13 @@
     };
     var idx = 0, state = 'idle', resume = 'idle', words = [], targets = [], starts = [], total = 0, matched = 0, clock = 0, timer = 0, raf = 0, autoT0 = 0, doneCount = 0;
     var textEl = $('phraseText'), cueEl = $('phraseCue'), resEl = $('phraseResult'), startBtn = $('phraseStart'), heardEl = $('phHeard'), noteEl = $('phNote');
+    var asrLoad = $('phAsrLoad'), asrText = $('phAsrText'), asrBar = $('phAsrBar');
+    function showAsrLoad(p) {
+      if (!p) { asrLoad.hidden = true; return; }
+      asrLoad.hidden = false;
+      asrText.textContent = p.phase === 'init' ? 'Подготовка словаря речи…' : 'Загрузка словаря речи: ' + p.loadedMB + ' / ' + p.totalMB + ' МБ';
+      asrBar.style.width = p.pct + '%';
+    }
     function list() { return BANK[settings.len] || BANK.short; }
     function cue(text, cls) { setCls(cueEl, 'cue' + (cls ? ' ' + cls : '')); setText(cueEl, text); }
     function render() {
@@ -815,19 +952,19 @@
         if (r.p > matched) { matched = r.p; paint(matched); }
         if (r.complete) complete();
       },
+      onProgress: function (p) { if (state !== 'listen') return; showAsrLoad(p); cue('Загружаем офлайн-словарь речи…', 'wait'); },
+      onReady: function (kind) { if (state !== 'listen') return; showAsrLoad(null); cue(kind === 'vosk' ? 'Слушаю (офлайн) — читайте фразу с экрана' : 'Слушаю — читайте фразу с экрана'); },
       onError: function (msg, err) {
-        if (CLOUD_ERRORS[err]) {
-          matched = 0; clock = 0; paint(0);
-          if (cloudFallback() === 'auto') { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); }
-          else { state = 'voice'; cue(liveCue()); }
-          return;
-        }
-        cancel(); noteEl.hidden = false; noteEl.textContent = msg;
+        showAsrLoad(null);
+        cancel();
+        if (err === 'not-allowed' || err === 'audio-capture') { cue('Микрофон недоступен — разрешите доступ или выберите „Автотемп“', 'wait'); toast(MIC_DENIED_TOAST, 5000); }
+        else { noteEl.hidden = false; noteEl.textContent = msg; toast(msg, 5000); }
       },
       onRestart: function () {}, onStop: function () {}
     };
     function cancel() {
       clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
+      showAsrLoad(null);
       if (state === 'listen' || resume === 'listen') Speech.stop();
       if (state !== 'idle') { state = 'idle'; resume = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on'); cue('Нажмите «Старт»'); paint(0); }
     }
@@ -863,8 +1000,7 @@
       if (state !== 'idle') { cancel(); return; }
       resEl.textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
-      if (mode === 'sr' && !Speech.supported()) mode = cloudFallback();
-      if (mode === 'voice' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
+      if (mode === 'sr' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       render();
       if (mode === 'sr') { state = 'listen'; heardEl.textContent = ''; paint(0); cue(liveCue()); Speech.start(listener); }
@@ -876,10 +1012,11 @@
     }
     /* Глобальный режим стал «Без микрофона» или микрофон не удалось включить во время «По голосу». */
     function onMicLost(reason) {
-      if (state !== 'voice' && !(state === 'flash' && resume === 'voice')) return;
+      if (state !== 'listen' && !(state === 'flash' && resume === 'listen')) return;
+      Speech.stop(); showAsrLoad(null);
       if (reason === 'manual') {
         manualToAuto();
-        if (state === 'voice') { cancelAnimationFrame(raf); raf = 0; state = 'auto'; autoT0 = performance.now() - 2000 - clock; raf = requestAnimationFrame(autoTick); }
+        if (state === 'listen') { cancelAnimationFrame(raf); raf = 0; state = 'auto'; autoT0 = performance.now() - 2000 - clock; raf = requestAnimationFrame(autoTick); }
         else resume = 'auto';
       } else micFailed();
     }
@@ -902,6 +1039,13 @@
     };
     var chunks = [], cur = 0, matched = 0, state = 'idle', resume = 'idle', wordsRead = 0, readMs = 0, lastTs = 0, timer = 0, raf = 0, autoT0 = 0, clock = 0;
     var view = $('storyView'), cueEl = $('storyCue'), heardEl = $('stHeard'), noteEl = $('stNote'), startBtn = $('storyStart');
+    var asrLoad = $('stAsrLoad'), asrText = $('stAsrText'), asrBar = $('stAsrBar');
+    function showAsrLoad(p) {
+      if (!p) { asrLoad.hidden = true; return; }
+      asrLoad.hidden = false;
+      asrText.textContent = p.phase === 'init' ? 'Подготовка словаря речи…' : 'Загрузка словаря речи: ' + p.loadedMB + ' / ' + p.totalMB + ' МБ';
+      asrBar.style.width = p.pct + '%';
+    }
     var customEl = $('storyCustom'), customText = LS.get('rt.custom', '') || '';
     function chunkText(text) {
       var tokens = String(text).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
@@ -983,6 +1127,7 @@
       }, 700);
     }
     function finish() {
+      showAsrLoad(null);
       if (state === 'listen' || resume === 'listen') Speech.stop();
       state = 'idle'; resume = 'idle'; cancelAnimationFrame(raf); raf = 0;
       startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
@@ -1002,14 +1147,13 @@
         if (r.p > matched) { matched = Math.min(r.p, c.words.length); renderState(); }
         if (r.complete) { matched = c.words.length; renderState(); advance(true); }
       },
+      onProgress: function (p) { if (state !== 'listen') return; showAsrLoad(p); cue('Загружаем офлайн-словарь речи…', 'wait'); },
+      onReady: function (kind) { if (state !== 'listen') return; showAsrLoad(null); cue(kind === 'vosk' ? 'Слушаю (офлайн) — читайте выделенный фрагмент' : 'Слушаю — читайте выделенный фрагмент'); },
       onError: function (msg, err) {
-        if (CLOUD_ERRORS[err]) {
-          clock = 0; matched = 0;
-          if (cloudFallback() === 'auto') { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); cue(liveCue()); }
-          else { state = 'voice'; cue(liveCue()); }
-          renderState(); return;
-        }
-        pause(); noteEl.hidden = false; noteEl.textContent = msg;
+        showAsrLoad(null);
+        pause();
+        if (err === 'not-allowed' || err === 'audio-capture') { cue('Микрофон недоступен — разрешите доступ или выберите „Автотемп“', 'wait'); toast(MIC_DENIED_TOAST, 5000); }
+        else { noteEl.hidden = false; noteEl.textContent = msg; toast(msg, 5000); }
       },
       onRestart: function () {}, onStop: function () {}
     };
@@ -1033,8 +1177,7 @@
       if (cur >= chunks.length) build();
       $('stResult').textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
-      if (mode === 'sr' && !Speech.supported()) mode = cloudFallback();
-      if (mode === 'voice' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
+      if (mode === 'sr' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       lastTs = performance.now(); clock = 0;
       if (mode === 'sr') { state = 'listen'; Speech.start(listener); }
@@ -1058,11 +1201,12 @@
       toast(MIC_DENIED_TOAST, 5000);
     }
     function onMicLost(reason) {
-      var voicing = state === 'voice' || (state === 'inhale' && resume === 'voice');
+      var voicing = state === 'listen' || (state === 'inhale' && resume === 'listen');
+      if (voicing) { Speech.stop(); showAsrLoad(null); }
       if (!voicing) return;
       if (reason === 'manual') {
         manualToAuto();
-        if (state === 'voice') { state = 'auto'; autoT0 = performance.now() - clock; cancelAnimationFrame(raf); raf = requestAnimationFrame(autoTick); cue(liveCue()); }
+        if (state === 'listen') { state = 'auto'; autoT0 = performance.now() - clock; cancelAnimationFrame(raf); raf = requestAnimationFrame(autoTick); cue(liveCue()); }
         else resume = 'auto';
       } else micFailed();
     }
@@ -1134,7 +1278,7 @@
     function frame(m) {
       var dt = m.dt || 1 / 60, T = settings.sailTarget;
       var ready = !needMic(m) && !m.calibrating;
-      var inCorr = ready && m.active && (m.mode === 'manual' || m.db <= m.thresholdDb + CORRIDOR_DB);
+      var inCorr = ready && m.active && (m.mode === 'manual' || m.db <= (m.corridorTopDb != null ? m.corridorTopDb : m.thresholdDb + CORRIDOR_DB));
       var over = ready && m.active && !inCorr;
       var vT = done ? 0 : inCorr ? 1 / T : over ? 0.35 / T : 0;
       v = lerp(v, vT, smoothK(dt, vT > v ? 0.3 : 0.7));
