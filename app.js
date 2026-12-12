@@ -123,6 +123,23 @@
     else micOverlay.hidden = true;
   }
   var extra = null;
+  var micArmed = false;
+  var armBtns = Array.prototype.slice.call(document.querySelectorAll(".js-arm"));
+  function setMicArmed(on) {
+    micArmed = !!on;
+    armBtns.forEach(function (b) {
+      b.textContent = micArmed ? "Пауза" : "Начать";
+      b.classList.toggle("is-on", micArmed);
+    });
+  }
+  armBtns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      if (micArmed) { setMicArmed(false); return; }
+      setMicArmed(true);
+      if (settings.mode === "mic" && !engine.micOn) startMic(false);
+    });
+  });
+
   function showTab(name) {
     var prev = tab;
     tab = name; group = groupOf(name); lastInGroup[group] = name;
@@ -132,6 +149,7 @@
     if (name !== 'phrases') Phrases.cancel();
     if (name !== 'story') Story.pause();
     if (extra) extra.stopAll();
+    setMicArmed(false);
     engine.setProfile(name === 'paint' || name === 'candle' || name === 'sail' || name === 'count' ? 'breath' : 'voice');
     engine.setGraceMs(name === 'paint' || name === 'sail' ? 65 : name === 'candle' ? 90 : 120);
     corridorEl.hidden = !(name === 'sail' || engine.breathDb != null);
@@ -981,7 +999,7 @@
       clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
       showAsrLoad(null);
       if (state === 'listen' || resume === 'listen') Speech.stop();
-      if (state !== 'idle') { state = 'idle'; resume = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on'); cue('Нажмите «Старт»'); paint(0); }
+      if (state !== 'idle') { state = 'idle'; resume = 'idle'; startBtn.textContent = 'Начать'; startBtn.classList.remove('is-on'); cue('Нажмите «Начать»'); paint(0); }
     }
     function autoTick(ts) {
       if (state !== 'auto' && state !== 'flash') return;
@@ -1035,7 +1053,7 @@
         else resume = 'auto';
       } else micFailed();
     }
-    function refresh() { heardEl.hidden = settings.speech !== 'sr'; cue('Нажмите «Старт» и прочитайте фразу вслух'); }
+    function refresh() { heardEl.hidden = settings.speech !== 'sr'; cue('Нажмите «Начать» и прочитайте фразу вслух'); }
     startBtn.addEventListener('click', start);
     $('phraseNext').addEventListener('click', function () { nextPhrase(); heardEl.textContent = ''; autoT0 = performance.now(); if (state === 'listen') Speech.resetBase(); paint(0); });
     bindSeg('lenSeg', function () { return settings.len; }, function (v) { settings.len = v; idx = 0; saveSettings(); render(); if (state === 'listen') Speech.resetBase(); });
@@ -1145,7 +1163,7 @@
       showAsrLoad(null);
       if (state === 'listen' || resume === 'listen') Speech.stop();
       state = 'idle'; resume = 'idle'; cancelAnimationFrame(raf); raf = 0;
-      startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
+      startBtn.textContent = 'Начать'; startBtn.classList.remove('is-on');
       renderState();
       var min = readMs / 60000;
       cue('Рассказ прочитан!', 'ok');
@@ -1207,8 +1225,8 @@
       if (state === 'idle') return;
       tickTime(); clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
       if (state === 'listen' || resume === 'listen') Speech.stop();
-      state = 'idle'; resume = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
-      cue('Пауза. Нажмите «Старт», чтобы продолжить'); renderState();
+      state = 'idle'; resume = 'idle'; startBtn.textContent = 'Начать'; startBtn.classList.remove('is-on');
+      cue('Пауза. Нажмите «Начать», чтобы продолжить'); renderState();
     }
     function micFailed() {
       pause();
@@ -1227,18 +1245,18 @@
     }
     function refresh() { heardEl.hidden = settings.speech !== 'sr'; }
     startBtn.addEventListener('click', start);
-    $('storyRestart').addEventListener('click', function () { pause(); build(); cue('Нажмите «Старт»'); $('stResult').textContent = ''; });
+    $('storyRestart').addEventListener('click', function () { pause(); build(); cue('Нажмите «Начать»'); $('stResult').textContent = ''; });
     $('storyNextChunk').addEventListener('click', function () { if (cur < chunks.length) advance(true); });
     $('storySkip').addEventListener('click', function () { if (cur < chunks.length) advance(false); });
     bindSeg('storySeg', function () { return settings.story; }, function (v) {
       pause(); settings.story = v; saveSettings(); $('customBox').hidden = v !== 'custom';
-      build(); cue('Нажмите «Старт»'); $('stResult').textContent = '';
+      build(); cue('Нажмите «Начать»'); $('stResult').textContent = '';
     });
     $('storyUseCustom').addEventListener('click', function () {
       var t = customEl.value.trim();
       if (t.split(/\s+/).length < 3) { noteEl.hidden = false; noteEl.textContent = 'Вставьте текст хотя бы из нескольких слов.'; return; }
       noteEl.hidden = true; customText = t.slice(0, 20000); LS.set('rt.custom', customText); pause(); build();
-      cue('Текст разбит на ' + chunks.length + ' фрагментов. Нажмите «Старт»');
+      cue('Текст разбит на ' + chunks.length + ' фрагментов. Нажмите «Начать»');
     });
     customEl.value = customText;
     $('customBox').hidden = settings.story !== 'custom';
@@ -1411,13 +1429,17 @@
   /* ---------- главный цикл ---------- */
   engine.subscribe(function (m) {
     renderMic(m);
-    if (tab === 'paint') Paint.frame(m);
-    else if (tab === 'candle') Candle.frame(m);
-    else if (tab === 'sail') Sail.frame(m);
-    else if (tab === 'count' && extra) extra.Count.frame(m);
-    else if (tab === 'wave') Wave.frame(m);
-    else if (tab === 'sovt' && extra) extra.Sovt.frame(m);
-    else if (tab === 'gliss' && extra) extra.Gliss.frame(m);
+    var em = micArmed ? m : Object.assign({}, m, {
+      active: false, level: 0, raw: 0, db: -65,
+      stability: 0, interrupted: false, spike: false, onset: null
+    });
+    if (tab === 'paint') Paint.frame(em);
+    else if (tab === 'candle') Candle.frame(em);
+    else if (tab === 'sail') Sail.frame(em);
+    else if (tab === 'count' && extra) extra.Count.frame(em);
+    else if (tab === 'wave') Wave.frame(em);
+    else if (tab === 'sovt' && extra) extra.Sovt.frame(em);
+    else if (tab === 'gliss' && extra) extra.Gliss.frame(em);
     else if (tab === 'phrases') Phrases.frame(m);
     else if (tab === 'story') Story.frame(m);
   });
@@ -1429,6 +1451,6 @@
   setMode(settings.mode === 'manual' ? 'manual' : 'mic', true);
   showTab('paint');
   refreshTimerBtn();
-  window.__trainer = { Phrases: Phrases, Story: Story, Match: Match, Sail: Sail, Wave: Wave, showTab: showTab, toast: toast };
+  window.__trainer = { Phrases: Phrases, Story: Story, Match: Match, Sail: Sail, Wave: Wave, showTab: showTab, setMicArmed: setMicArmed, toast: toast };
   window.addEventListener('pagehide', function () { LS.set('rt.stats', stats); LS.set('rt.settings', settings); });
 })();

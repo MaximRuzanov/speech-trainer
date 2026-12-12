@@ -7,7 +7,7 @@
 <meta name="description" content="Плавная речь — тренажёр речевого дыхания и мягкой голосоподачи: забор, свеча, парусник, шёлковая волна, фразы и чтение рассказа на выдохе.">
 <title>Плавная речь — тренажёр дыхания и плавной речи</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%233B8686'/%3E%3Cpath d='M12 38c7-9 13 9 20 0s13-9 20 0' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 <script>try{var t=localStorage.getItem('rt.theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
 </head>
 <body>
@@ -93,6 +93,7 @@
       </div>
       <div class="strip-slot"></div>
       <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button>
         <div class="seg" id="targetSeg" role="group" aria-label="Длина выдоха"><button type="button" class="seg-btn" data-v="4">4 с</button><button type="button" class="seg-btn is-on" data-v="6">6 с</button><button type="button" class="seg-btn" data-v="8">8 с</button><button type="button" class="seg-btn" data-v="10">10 с</button></div>
         <div class="seg" id="strictSeg" role="group" aria-label="Строгость"><button type="button" class="seg-btn" data-v="soft">Мягко</button><button type="button" class="seg-btn is-on" data-v="mid">Средне</button><button type="button" class="seg-btn" data-v="hard">Строго</button></div>
         <button type="button" id="paintReset" class="btn ghost">Заново</button>
@@ -116,7 +117,8 @@
         <svg id="candleSvg" viewBox="0 0 760 340" role="img" aria-label="Свеча и одуванчик"></svg>
       </div>
       <div class="strip-slot"></div>
-      <div class="toolbar"><button type="button" id="seedReset" class="btn ghost">Новый одуванчик</button></div>
+      <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button><button type="button" id="seedReset" class="btn ghost">Новый одуванчик</button></div>
       <div class="metrics">
         <div class="metric"><div class="v num" id="cdNow">0,0 с</div><div class="k">текущий выдох</div></div>
         <div class="metric"><div class="v num" id="cdBest">0,0 с</div><div class="k">лучший выдох</div></div>
@@ -137,6 +139,7 @@
       </div>
       <div class="strip-slot"></div>
       <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button>
         <div class="seg" id="sailTargetSeg" role="group" aria-label="Длина рейса"><button type="button" class="seg-btn" data-v="6">6 с</button><button type="button" class="seg-btn is-on" data-v="8">8 с</button><button type="button" class="seg-btn" data-v="12">12 с</button></div>
         <button type="button" id="sailReset" class="btn ghost">Заново</button>
       </div>
@@ -161,7 +164,8 @@
         <canvas id="waveCanvas" aria-label="Волна голоса"></canvas>
       </div>
       <div class="strip-slot"></div>
-      <div class="toolbar"><button type="button" id="waveReset" class="btn ghost">Сбросить</button></div>
+      <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button><button type="button" id="waveReset" class="btn ghost">Сбросить</button></div>
       <div class="metrics">
         <div class="metric"><div class="v num" id="waveSoft">0</div><div class="k">мягких стартов</div></div>
         <div class="metric"><div class="v num" id="waveBest">0,0 с</div><div class="k">ровная волна</div></div>
@@ -176,7 +180,7 @@
     <!-- Фразы -->
     <section id="tab-phrases" class="panel" hidden>
       <div class="scene scene-text" data-mic="voice">
-        <div id="phraseCue" class="cue" aria-live="polite">Нажмите «Старт» и прочитайте фразу вслух</div>
+        <div id="phraseCue" class="cue" aria-live="polite">Нажмите «Начать» и прочитайте фразу вслух</div>
         <div id="phraseText" class="phrase-text" aria-label="Фраза для чтения"></div>
         <div id="phHeard" class="heard" aria-live="polite"></div>
         <div id="phAsrLoad" class="asr-load" hidden><span id="phAsrText">Загрузка словаря речи…</span><div class="bar"><div class="bar-fill" id="phAsrBar"></div></div></div>
@@ -186,7 +190,7 @@
         <div class="seg" id="speechSeg" role="group" aria-label="Режим"><button type="button" class="seg-btn is-on" data-v="sr">Слова</button><button type="button" class="seg-btn" data-v="auto">Автотемп</button></div>
         <div class="seg" id="lenSeg" role="group" aria-label="Длина фраз"><button type="button" class="seg-btn is-on" data-v="short">Короткие</button><button type="button" class="seg-btn" data-v="medium">Средние</button><button type="button" class="seg-btn" data-v="long">Длинные</button></div>
         <div class="seg" id="paceSeg" role="group" aria-label="Темп"><button type="button" class="seg-btn is-on" data-v="slow">Медленно</button><button type="button" class="seg-btn" data-v="mid">Средне</button><button type="button" class="seg-btn" data-v="fast">Уверенно</button></div>
-        <button type="button" id="phraseStart" class="btn primary">Старт</button>
+        <button type="button" id="phraseStart" class="btn primary">Начать</button>
         <button type="button" id="phraseNext" class="btn ghost">Другая фраза</button>
       </div>
       <p id="phNote" class="note" role="status" hidden></p>
@@ -201,7 +205,7 @@
     <!-- Рассказ -->
     <section id="tab-story" class="panel" hidden>
       <div class="scene scene-text" data-mic="voice">
-        <div id="storyCue" class="cue" aria-live="polite">Нажмите «Старт» и читайте вслух — по фрагменту на выдох</div>
+        <div id="storyCue" class="cue" aria-live="polite">Нажмите «Начать» и читайте вслух — по фрагменту на выдох</div>
         <div id="storyView" class="story-view" aria-label="Текст рассказа"></div>
         <div id="stHeard" class="heard"></div>
         <div id="stAsrLoad" class="asr-load" hidden><span id="stAsrText">Загрузка словаря речи…</span><div class="bar"><div class="bar-fill" id="stAsrBar"></div></div></div>
@@ -211,7 +215,7 @@
       <div class="toolbar">
         <div class="seg" id="storyModeSeg" role="group" aria-label="Режим"><button type="button" class="seg-btn is-on" data-v="sr">Слова</button><button type="button" class="seg-btn" data-v="auto">Автотемп</button></div>
         <div class="seg" id="storySeg" role="group" aria-label="Текст"><button type="button" class="seg-btn is-on" data-v="short">Короткий</button><button type="button" class="seg-btn" data-v="medium">Средний</button><button type="button" class="seg-btn" data-v="long">Длинный</button><button type="button" class="seg-btn" data-v="custom">Свой текст</button></div>
-        <button type="button" id="storyStart" class="btn primary">Старт</button>
+        <button type="button" id="storyStart" class="btn primary">Начать</button>
         <button type="button" id="storyNextChunk" class="btn ghost">Следующий</button>
         <button type="button" id="storySkip" class="btn ghost">Пропустить</button>
         <button type="button" id="storyRestart" class="btn ghost">Заново</button>
@@ -249,7 +253,7 @@
           <button type="button" class="seg-btn" data-v="4-8">4–8 (1:2)</button>
           <button type="button" class="seg-btn" data-v="4-6">4–6 мягко</button>
         </div>
-        <button type="button" id="pursedStart" class="btn primary">Старт</button>
+        <button type="button" id="pursedStart" class="btn primary">Начать</button>
         <span id="pursedCycles" class="stat num">Циклов: 0</span>
       </div>
       <p class="desc">Вдохните носом, затем мягко выдыхайте через слегка сомкнутые губы вдвое дольше вдоха — это снимает напряжение и удлиняет речевой выдох.</p>
@@ -259,7 +263,7 @@
     <section id="tab-stepped" class="panel" hidden>
       <div class="scene scene-stepped">
         <div class="stepped-stage">
-          <div id="steppedPhase" class="phase" aria-live="polite">Нажмите «Старт»</div>
+          <div id="steppedPhase" class="phase" aria-live="polite">Нажмите «Начать»</div>
           <div id="steppedCount" class="count num">—</div>
           <div id="steppedBars" class="step-bars" aria-hidden="true"></div>
         </div>
@@ -269,7 +273,7 @@
           <button type="button" class="seg-btn is-on" data-v="3">3 ступени</button>
           <button type="button" class="seg-btn" data-v="4">4 ступени</button>
         </div>
-        <button type="button" id="steppedStart" class="btn primary">Старт</button>
+        <button type="button" id="steppedStart" class="btn primary">Начать</button>
         <span id="steppedCycles" class="stat num">Циклов: 0</span>
       </div>
       <p class="desc">Один спокойный вдох распределяется на 3–4 коротких дозированных выдоха с паузами без добора воздуха — тренирует контроль опоры дыхания.</p>
@@ -283,6 +287,7 @@
       <div class="strip-slot"></div>
       <div id="countCue" class="cue" aria-live="polite">Считайте вслух «1, 2, 3…» на одном ровном выдохе</div>
       <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button>
         <div class="seg" id="countGoalSeg" role="group" aria-label="Цель счёта">
           <button type="button" class="seg-btn" data-v="7">До 7</button>
           <button type="button" class="seg-btn is-on" data-v="10">До 10</button>
@@ -302,6 +307,7 @@
       <div class="strip-slot"></div>
       <div id="sovtCue" class="cue" aria-live="polite">Тяните «м-м-м» мягко — губы чуть вибрируют, горло свободно</div>
       <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button>
         <div class="seg" id="sovtSeg" role="group" aria-label="Звук SOVT">
           <button type="button" class="seg-btn is-on" data-v="м-м-м">м-м-м</button>
           <button type="button" class="seg-btn" data-v="в-в-в">в-в-в</button>
@@ -321,6 +327,7 @@
       <div class="strip-slot"></div>
       <div id="glissCue" class="cue" aria-live="polite">Потяните «у-у-у» или «м-м-м» плавно по дуге вверх и вниз</div>
       <div class="toolbar">
+        <button type="button" class="btn primary js-arm">Начать</button>
         <div class="seg" id="glissSeg" role="group" aria-label="Траектория тона">
           <button type="button" class="seg-btn is-on" data-v="arc">Дуга</button>
           <button type="button" class="seg-btn" data-v="up">Вверх</button>
@@ -344,7 +351,7 @@
         </div>
       </div>
       <div class="toolbar">
-        <button type="button" id="articStart" class="btn primary">Старт</button>
+        <button type="button" id="articStart" class="btn primary">Начать</button>
         <button type="button" id="articNext" class="btn">Следующее</button>
       </div>
       <p class="desc">Короткая разминка перед речевыми упражнениями: снимает зажим челюсти, губ и языка.</p>
@@ -355,14 +362,14 @@
       <div class="scene scene-phrase">
         <div id="syllText" class="phrase-text"></div>
       </div>
-      <div id="syllCue" class="cue" aria-live="polite">Нажмите «Старт» — тяните каждый слог мягко, без обрывов</div>
+      <div id="syllCue" class="cue" aria-live="polite">Нажмите «Начать» — тяните каждый слог мягко, без обрывов</div>
       <div class="toolbar">
         <div class="seg" id="syllSeg" role="group" aria-label="Тип цепочек">
           <button type="button" class="seg-btn" data-v="vowels">Гласные</button>
           <button type="button" class="seg-btn is-on" data-v="syll">Слоги</button>
           <button type="button" class="seg-btn" data-v="links">Связки слов</button>
         </div>
-        <button type="button" id="syllStart" class="btn primary">Старт</button>
+        <button type="button" id="syllStart" class="btn primary">Начать</button>
         <button type="button" id="syllNext" class="btn">Следующая</button>
       </div>
       <p class="desc">Техника Fluency Shaping: слегка растягивайте гласные и переходите от слога к слогу единым плавным потоком без жёстких пауз.</p>
@@ -419,9 +426,9 @@
     <p>Все дыхательные упражнения и офлайн-распознавание (Vosk) работают локально в браузере без отправки аудио на наши серверы. В Chrome и Safari режим «Слова» использует встроенное распознавание речи браузера.</p>
   </footer>
 </div>
-<script src="audio-engine.js?v=9"></script>
-<script src="vosk-asr.js?v=9"></script>
-<script src="exercises-extra.js?v=9"></script>
-  <script src="app.js?v=9"></script>
+<script src="audio-engine.js?v=10"></script>
+<script src="vosk-asr.js?v=10"></script>
+<script src="exercises-extra.js?v=10"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

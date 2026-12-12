@@ -57,7 +57,7 @@
       }
       function stop() {
         on = false; cancelAnimationFrame(raf); raf = 0;
-        btn.textContent = 'Старт'; btn.classList.remove('is-on');
+        btn.textContent = 'Начать'; btn.classList.remove('is-on');
         setText(ph, 'Готовы?'); setText(cnt, '—');
         circle.style.transform = 'scale(0.62)';
       }
@@ -129,8 +129,8 @@
       }
       function stop() {
         on = false; cancelAnimationFrame(raf); raf = 0;
-        btn.textContent = 'Старт'; btn.classList.remove('is-on');
-        setText(ph, 'Нажмите «Старт»'); setText(cnt, '—'); renderBars(-1, 0);
+        btn.textContent = 'Начать'; btn.classList.remove('is-on');
+        setText(ph, 'Нажмите «Начать»'); setText(cnt, '—'); renderBars(-1, 0);
       }
       btn.addEventListener('click', function () {
         if (on) { stop(); return; }
@@ -383,7 +383,7 @@
       }
       function stop() {
         on = false; cancelAnimationFrame(raf); raf = 0;
-        btn.textContent = 'Старт'; btn.classList.remove('is-on');
+        btn.textContent = 'Начать'; btn.classList.remove('is-on');
       }
       btn.addEventListener('click', function () {
         if (on) { stop(); return; }
@@ -443,8 +443,8 @@
       }
       function stop() {
         on = false; cancelAnimationFrame(raf); raf = 0;
-        btn.textContent = 'Старт'; btn.classList.remove('is-on');
-        paint(-1); setText(cueEl, 'Нажмите «Старт» — тяните каждый слог мягко, без обрывов');
+        btn.textContent = 'Начать'; btn.classList.remove('is-on');
+        paint(-1); setText(cueEl, 'Нажмите «Начать» — тяните каждый слог мягко, без обрывов');
       }
       btn.addEventListener('click', function () {
         if (on) { stop(); return; }

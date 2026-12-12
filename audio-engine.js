@@ -9,11 +9,11 @@
   var HYST_DB = 4.5;                          // гистерезис: выключение на 3 дБ ниже порога
   var GRACE_MS = 200;                       // «окно прощения» по умолчанию; «Красим забор» ставит 0 (мгновенно)
   // --- фильтр «только дыхание»: отсекаем клавиши, щелчки мыши, хлопки, стук по столу ---
-  var CREST_MAX = 5.2;                      // пик/RMS: у щелчков > 5, у шума выдоха ~3–4.5
-  var ONSET_MS = 140;                       // выдох должен непрерывно длиться ≥140 мс, щелчок — 20–50 мс
+  var CREST_MAX = 4.2;                      // пик/RMS: у щелчков > 5, у шума выдоха ~3–4.5
+  var ONSET_MS = 180;                       // выдох должен непрерывно длиться ≥140 мс, щелчок — 20–50 мс
   var ONSET_CV_MAX = 0.6;                   // разброс огибающей за окно начала (быстрая печать — большой)
-  var HF_MIN = 0.03, FLAT_MIN = 0.25, HF_FLAT_MIN = 0.01; // доля энергии > 1 кГц / спектральная плоскость (шум воздуха)
-  var JUMP_DB = 16;                         // резкий скачок за кадр → импульс
+  var HF_MIN = 0.08, FLAT_MIN = 0.25, HF_FLAT_MIN = 0.03; // доля энергии > 1 кГц / спектральная плоскость (шум воздуха)
+  var JUMP_DB = 12;                         // резкий скачок за кадр → импульс
   var CAL_SKIP_MS = 400;                    // отбрасываем щелчок/стук нажатия в начале калибровки
   var SPIKE_DB = -3;                        // только экстремальный уровень / клиппинг
   var SPIKE_HOLD_MS = 400;
@@ -44,7 +44,7 @@
 
   function BreathEngine() {
     this.mode = 'mic';
-    this.ctx = null; this.stream = null; this.source = null; this.analyser = null; this.sink = null;
+    this.ctx = null; this.stream = null; this.source = null; this.hp1 = null; this.hp2 = null; this.analyser = null; this.sink = null;
     this.fbuf = null; this.bbuf = null; this.useFloat = true; this.specF = null; this.specB = null;
     this.graceMs = GRACE_MS; this.breathFilter = true; this.profile = 'breath';
     this._quietMs = 1000; this._atk = null; this._lastOnset = null;
@@ -85,11 +85,20 @@
   BreathEngine.prototype._buildGraph = function () {
     var ctx = this.ctx;
     this.source = ctx.createMediaStreamSource(this.stream);
+    // Каскадный ФВЧ 24 дБ/окт: срезает вибрацию и касания корпуса ноутбука (20–300 Гц),
+    // полностью пропуская воздушную струю выдоха (500–8000 Гц) и голос (> 150 Гц).
+    var hpFreq = this.profile === "voice" ? 150 : 320;
+    this.hp1 = ctx.createBiquadFilter();
+    this.hp1.type = "highpass"; this.hp1.frequency.value = hpFreq; this.hp1.Q.value = 0.707;
+    this.hp2 = ctx.createBiquadFilter();
+    this.hp2.type = "highpass"; this.hp2.frequency.value = hpFreq; this.hp2.Q.value = 0.707;
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 1024;           // окно ~21 мс: щелчок быстро покидает окно
     this.analyser.minDecibels = -120; this.analyser.maxDecibels = -20;
     this.analyser.smoothingTimeConstant = 0;
-    this.source.connect(this.analyser);
+    this.source.connect(this.hp1);
+    this.hp1.connect(this.hp2);
+    this.hp2.connect(this.analyser);
     // «тихий» выход в destination: граф гарантированно обрабатывается (Safari/Chrome), звук в динамики не идёт
     this.sink = ctx.createGain();
     this.sink.gain.value = 0;
@@ -104,6 +113,8 @@
   };
   BreathEngine.prototype._teardownGraph = function () {
     try { if (this.source) this.source.disconnect(); } catch (e) { /* ignore */ }
+    try { if (this.hp1) this.hp1.disconnect(); } catch (e) { /* ignore */ }
+    try { if (this.hp2) this.hp2.disconnect(); } catch (e) { /* ignore */ }
     try { if (this.analyser) this.analyser.disconnect(); } catch (e) { /* ignore */ }
     try { if (this.sink) this.sink.disconnect(); } catch (e) { /* ignore */ }
     this.source = null; this.analyser = null; this.sink = null;
@@ -163,7 +174,7 @@
   BreathEngine.prototype.setGraceMs = function (ms) { this.graceMs = clamp(+ms || 0, 0, 400); };
   BreathEngine.prototype.setBreathFilter = function (v) { this.breathFilter = !!v; };
   /* 'breath' — только дыхание (отсев клавиш, гула); 'voice' — голос/гласные (отсев лишь коротких щелчков < 60 мс) */
-  BreathEngine.prototype.setProfile = function (p) { this.profile = p === 'voice' ? 'voice' : 'breath'; this.breathFilter = this.profile === 'breath'; this._onsetMs = 0; this._onsetLv = []; };
+  BreathEngine.prototype.setProfile = function (p) { this.profile = p === 'voice' ? 'voice' : 'breath'; this.breathFilter = this.profile === 'breath'; this._onsetMs = 0; this._onsetLv = []; var f = this.profile === 'voice' ? 150 : 320; if (this.hp1) this.hp1.frequency.value = f; if (this.hp2) this.hp2.frequency.value = f; };
   BreathEngine.prototype.setManualHold = function (v) { this.manualHold = !!v; this._ensureLoop(); };
   BreathEngine.prototype.setSensitivity = function (s) {
     this.sensitivity = clamp(+s || 0, 0, 100);
