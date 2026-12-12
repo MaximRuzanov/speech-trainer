@@ -281,3 +281,6 @@ details.method p.safe { color: var(--muted); }
 .artic-title { margin: 0 0 10px; font-size: 1.35rem; font-weight: 700; color: var(--ink); }
 .artic-desc { margin: 0 0 18px; font-size: 0.95rem; line-height: 1.5; color: var(--muted); }
 .artic-timer { font-size: 1.6rem; font-weight: 700; color: var(--ink); margin-bottom: 10px; }
+
+.toolbar .seg { flex-wrap: wrap; }
+.toolbar .seg-btn.is-on { background: var(--teal); color: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .18); }
