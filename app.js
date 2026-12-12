@@ -144,6 +144,7 @@
     if (!text) { micMsg.hidden = true; return; }
     micMsg.hidden = false; micMsg.textContent = text; micMsg.className = 'note' + (ok ? ' ok' : '');
   }
+  var voiceRunGuard = null; // назначается ниже: реакция «Фраз»/«Рассказа» на потерю микрофона
   function setMode(mode, silent) {
     settings.mode = mode; saveSettings();
     engine.setMode(mode);
@@ -155,6 +156,7 @@
     $('manualControls').hidden = mode !== 'manual';
     refreshMicBtn(); updateOverlay();
     if (!silent) showMsg('', true);
+    if (mode === 'manual' && !silent && voiceRunGuard) voiceRunGuard('manual');
   }
   function refreshMicBtn() {
     micBtn.textContent = engine.micOn ? 'Выключить микрофон' : 'Включить микрофон';
@@ -165,16 +167,21 @@
   $('modeMic').addEventListener('click', function () { setMode('mic'); });
   $('modeManual').addEventListener('click', function () { setMode('manual'); });
 
-  var starting = false;
-  async function startMic(quiet) {
-    if (engine.micOn || starting) return true;
+  var startPromise = null;
+  function startMic(quiet, keepMode) {
+    if (engine.micOn) return Promise.resolve(true);
+    if (startPromise) return startPromise;
+    startPromise = doStartMic(quiet, keepMode).then(function (ok) { startPromise = null; return ok; }, function () { startPromise = null; return false; });
+    return startPromise;
+  }
+  async function doStartMic(quiet, keepMode) {
     if (settings.mode !== 'mic') setMode('mic', true);
     starting = true; micBtn.disabled = true; micBtn.textContent = 'Запрашиваю доступ…';
     var res = await engine.start();
     starting = false; micBtn.disabled = false;
     if (!res.ok) {
       refreshMicBtn();
-      if (!quiet) { setMode('manual', true); showMsg(res.error + ' Включён режим «Без микрофона».'); openDrawer(true); }
+      if (!quiet && !keepMode) { setMode('manual', true); showMsg(res.error + ' Включён режим «Без микрофона».'); openDrawer(true); }
       return false;
     }
     engine.setSensitivity(sens.value);
@@ -728,13 +735,26 @@
     if (v !== 'voice' && isSpeechTab(tab) && engine.micOn && v === 'sr') { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
     placeStrip(); Phrases.refresh(); Story.refresh();
   }
+  var MIC_DENIED_TOAST = 'Доступ к микрофону запрещён — разрешите его в браузере или выберите „Автотемп“';
+  var MANUAL_AUTO_TOAST = 'Выбран режим „Без микрофона“ — переключено на „Автотемп“';
+  function syncSpeechUI() { speechSyncs.forEach(function (s) { s(); }); placeStrip(); }
+  /* Возвращает режим, в который перешли: 'auto' (если выбран «Без микрофона») или 'voice'. */
   function cloudFallback() {
     Speech.stop();
-    settings.speech = 'voice'; saveSettings();
-    speechSyncs.forEach(function (s) { s(); });
+    if (settings.mode === 'manual') {
+      settings.speech = 'auto'; saveSettings(); syncSpeechUI();
+      toast(MANUAL_AUTO_TOAST, 4000);
+      return 'auto';
+    }
+    settings.speech = 'voice'; saveSettings(); syncSpeechUI();
     toast('Облачное распознавание недоступно — включён локальный режим „По голосу“', 4000);
-    placeStrip();
-    if (settings.mode === 'mic' && !engine.micOn) startMic(true);
+    if (!engine.micOn) startMic(true, true).then(function (ok) { if (!ok && voiceRunGuard) voiceRunGuard('denied'); });
+    return 'voice';
+  }
+  /* «По голосу» без микрофона: глобально выбран «Без микрофона» → «Автотемп». */
+  function manualToAuto() {
+    settings.speech = 'auto'; saveSettings(); syncSpeechUI();
+    toast(MANUAL_AUTO_TOAST, 4000);
   }
   var CLOUD_ERRORS = { 'network': 1, 'service-not-allowed': 1, 'not-supported': 1, 'language-not-supported': 1 };
   function syl(w) { var m = w.toLowerCase().match(/[аеёиоуыэюя]/g); return Math.max(1, m ? m.length : 1); }
@@ -788,7 +808,12 @@
         if (r.complete) complete();
       },
       onError: function (msg, err) {
-        if (CLOUD_ERRORS[err]) { cloudFallback(); state = 'voice'; clock = 0; matched = 0; paint(0); cue(liveCue()); return; }
+        if (CLOUD_ERRORS[err]) {
+          matched = 0; clock = 0; paint(0);
+          if (cloudFallback() === 'auto') { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); }
+          else { state = 'voice'; cue(liveCue()); }
+          return;
+        }
         cancel(); noteEl.hidden = false; noteEl.textContent = msg;
       },
       onRestart: function () {}, onStop: function () {}
@@ -821,16 +846,34 @@
       var i = byClock(); if (i !== matched) { matched = i; paint(i); }
       if (clock >= total + 150) complete();
     }
+    function micFailed() {
+      cancel();
+      cue('Микрофон недоступен — разрешите доступ или выберите „Автотемп“', 'wait');
+      toast(MIC_DENIED_TOAST, 5000);
+    }
     function start() {
       if (state !== 'idle') { cancel(); return; }
       resEl.textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
-      if (mode === 'sr' && !Speech.supported()) { cloudFallback(); mode = 'voice'; }
+      if (mode === 'sr' && !Speech.supported()) mode = cloudFallback();
+      if (mode === 'voice' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       render();
       if (mode === 'sr') { state = 'listen'; heardEl.textContent = ''; paint(0); cue(liveCue()); Speech.start(listener); }
-      else if (mode === 'voice') { state = 'voice'; paint(0); cue(liveCue()); if (settings.mode === 'mic' && !engine.micOn) startMic(false); }
+      else if (mode === 'voice') {
+        state = 'voice'; paint(0); cue(liveCue());
+        if (!engine.micOn) startMic(false).then(function (ok) { if (state === 'voice' && (!ok || !engine.micOn)) micFailed(); });
+      }
       else { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); }
+    }
+    /* Глобальный режим стал «Без микрофона» или микрофон не удалось включить во время «По голосу». */
+    function onMicLost(reason) {
+      if (state !== 'voice' && !(state === 'flash' && resume === 'voice')) return;
+      if (reason === 'manual') {
+        manualToAuto();
+        if (state === 'voice') { cancelAnimationFrame(raf); raf = 0; state = 'auto'; autoT0 = performance.now() - 2000 - clock; raf = requestAnimationFrame(autoTick); }
+        else resume = 'auto';
+      } else micFailed();
     }
     function refresh() { heardEl.hidden = settings.speech !== 'sr'; cue('Нажмите «Старт» и прочитайте фразу вслух'); }
     startBtn.addEventListener('click', start);
@@ -839,7 +882,7 @@
     bindSeg('paceSeg', function () { return settings.pace; }, function (v) { settings.pace = v; saveSettings(); render(); });
     idx = Math.floor(Math.random() * BANK.short.length);
     render(); heardEl.hidden = settings.speech !== 'sr';
-    return { cancel: cancel, frame: frame, refresh: refresh, _state: function () { return { state: state, idx: idx, matched: matched, done: doneCount }; } };
+    return { cancel: cancel, frame: frame, refresh: refresh, onMicLost: onMicLost, _state: function () { return { state: state, idx: idx, matched: matched, done: doneCount }; } };
   })();
 
   /* ==================== Чтение рассказа на выдохе ==================== */
@@ -952,7 +995,12 @@
         if (r.complete) { matched = c.words.length; renderState(); advance(true); }
       },
       onError: function (msg, err) {
-        if (CLOUD_ERRORS[err]) { cloudFallback(); state = 'voice'; clock = 0; matched = 0; cue(liveCue()); renderState(); return; }
+        if (CLOUD_ERRORS[err]) {
+          clock = 0; matched = 0;
+          if (cloudFallback() === 'auto') { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); cue(liveCue()); }
+          else { state = 'voice'; cue(liveCue()); }
+          renderState(); return;
+        }
         pause(); noteEl.hidden = false; noteEl.textContent = msg;
       },
       onRestart: function () {}, onStop: function () {}
@@ -977,11 +1025,15 @@
       if (cur >= chunks.length) build();
       $('stResult').textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
-      if (mode === 'sr' && !Speech.supported()) { cloudFallback(); mode = 'voice'; }
+      if (mode === 'sr' && !Speech.supported()) mode = cloudFallback();
+      if (mode === 'voice' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       lastTs = performance.now(); clock = 0;
       if (mode === 'sr') { state = 'listen'; Speech.start(listener); }
-      else if (mode === 'voice') { state = 'voice'; if (settings.mode === 'mic' && !engine.micOn) startMic(false); }
+      else if (mode === 'voice') {
+        state = 'voice';
+        if (!engine.micOn) startMic(false).then(function (ok) { if (state === 'voice' && (!ok || !engine.micOn)) micFailed(); });
+      }
       else { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); }
       cue(liveCue()); renderState(); scrollToCur();
     }
@@ -991,6 +1043,20 @@
       if (state === 'listen' || resume === 'listen') Speech.stop();
       state = 'idle'; resume = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
       cue('Пауза. Нажмите «Старт», чтобы продолжить'); renderState();
+    }
+    function micFailed() {
+      pause();
+      cue('Микрофон недоступен — разрешите доступ или выберите „Автотемп“', 'wait');
+      toast(MIC_DENIED_TOAST, 5000);
+    }
+    function onMicLost(reason) {
+      var voicing = state === 'voice' || (state === 'inhale' && resume === 'voice');
+      if (!voicing) return;
+      if (reason === 'manual') {
+        manualToAuto();
+        if (state === 'voice') { state = 'auto'; autoT0 = performance.now() - clock; cancelAnimationFrame(raf); raf = requestAnimationFrame(autoTick); cue(liveCue()); }
+        else resume = 'auto';
+      } else micFailed();
     }
     function refresh() { heardEl.hidden = settings.speech !== 'sr'; }
     startBtn.addEventListener('click', start);
@@ -1010,8 +1076,9 @@
     customEl.value = customText;
     $('customBox').hidden = settings.story !== 'custom';
     build(); refresh();
-    return { pause: pause, frame: frame, refresh: refresh, chunkText: chunkText, _state: function () { return { state: state, cur: cur, matched: matched, chunks: chunks.length, wordsRead: wordsRead }; } };
+    return { pause: pause, frame: frame, refresh: refresh, onMicLost: onMicLost, chunkText: chunkText, _state: function () { return { state: state, cur: cur, matched: matched, chunks: chunks.length, wordsRead: wordsRead }; } };
   })();
+  voiceRunGuard = function (reason) { Phrases.onMicLost(reason); Story.onMicLost(reason); };
   speechSyncs.push(bindSeg('speechSeg', function () { return settings.speech; }, function (v) { setSpeechMode(v); }));
   speechSyncs.push(bindSeg('storyModeSeg', function () { return settings.speech; }, function (v) { setSpeechMode(v); }));
 
