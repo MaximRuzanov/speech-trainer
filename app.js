@@ -135,6 +135,7 @@
   armBtns.forEach(function (b) {
     b.addEventListener("click", function () {
       if (micArmed) { setMicArmed(false); return; }
+      if (tab === "paint" && Paint.resetIfDone) Paint.resetIfDone();
       setMicArmed(true);
       if (settings.mode === "mic" && !engine.micOn) startMic(false);
     });
@@ -151,7 +152,7 @@
     if (extra) extra.stopAll();
     setMicArmed(false);
     engine.setProfile(name === 'paint' || name === 'candle' || name === 'sail' || name === 'count' ? 'breath' : 'voice');
-    engine.setGraceMs(name === 'paint' || name === 'sail' ? 65 : name === 'candle' ? 90 : 120);
+    engine.setGraceMs(name === 'paint' ? 180 : name === 'sail' ? 140 : name === 'candle' ? 120 : 140);
     corridorEl.hidden = !(name === 'sail' || engine.breathDb != null);
     if (isSpeechTab(prev) && !isSpeechTab(name)) Speech.stop();
     if (isSpeechTab(name) && !usesMic(name) && engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
@@ -416,10 +417,10 @@
     var PHRASES = ['Ф-ф-ф…', 'Ш-ш-ш…', 'С-с-с…', 'Х-х-х… (тёплый выдох)', 'Ф-ф-ф длинно', 'Ш-ш-ш тише', 'С-с-с ровно', 'Плавный выдох'];
     var COLORS = ['#6fa88b', '#3f8a8c', '#c8714f', '#d9a24d', '#8c7bb5', '#5b9bc7', '#d4788f', '#7aa35a'];
     var DARK = ['#4f8268', '#2c6466', '#9c503a', '#a97a2f', '#665890', '#3f7399', '#a85870', '#58793f'];
-    var RATES = { soft: 12, mid: 28, hard: 55 };
+    var RATES = { soft: 6, mid: 14, hard: 28 };
     var svg = $('fence');
     var planks = [], drops = [], dropsLayer, brush, brushPaint;
-    var idx = 0, cur = 0, done = false, needRelease = false;
+    var idx = 0, cur = 0, done = false, needRelease = false, quietT = 0;
     var bx = X0 + W / 2, by = YB - 8, bAng = 14;
     var sessionBest = 0;
     var last = { status: '', pct: '', no: '', phrase: '', planks: '', best: '', smooth: '', total: '', bestAll: '' };
@@ -518,15 +519,19 @@
       var kind = 'idle', msg = '';
       var rate = RATES[settings.strict] || 28;
       var receding = false;
-      var target = settings.target;
+      var target = Math.max(2, Number(settings.target) || 6);
 
-      if (needMic(m)) { msg = 'Нажмите «Включить микрофон»'; }
+      if (!micArmed) {
+        quietT = 0;
+        msg = done ? 'Забор покрашен! Нажмите «Начать», чтобы покрасить заново' : 'Нажмите «Начать» и сделайте плавный выдох: ' + PHRASES[idx];
+      } else if (needMic(m)) { msg = 'Нажмите «Включить микрофон»'; }
       else if (m.calibrating) { msg = 'Калибровка тишины… помолчите 5 секунд'; }
-      else if (done) { kind = 'good'; msg = 'Забор покрашен! Отличная работа 🎉 Нажмите «Покрасить заново».'; }
+      else if (done) { kind = 'good'; msg = 'Забор покрашен! Отличная работа 🎉 Нажмите «Заново».'; }
       else if (needRelease) {
         if (!m.active) needRelease = false;
         msg = 'Доска готова! Вдохните — и красим следующую'; kind = 'good';
       } else if (m.active) {
+        quietT = 0;
         var k = 1; // громкий выдох не блокирует покраску — только мягкая подсказка
         cur = Math.min(1, cur + dt / target * k);
         if (m.tooLoudSpike) { kind = 'warn'; msg = 'Слишком резко — выдыхайте мягче'; } else { kind = 'good'; msg = 'Ровный выдох — красим!'; }
@@ -534,10 +539,16 @@
         if (m.continuousDuration > stats.bestExhale) { stats.bestExhale = m.continuousDuration; saveSoon(); }
         if (m.continuousDuration > 0.6) { stats.smoothSum += m.smoothnessScore * dt; stats.smoothT += dt; }
       } else if (cur > 0) {
-        receding = true; kind = 'bad';
-        msg = 'Дыхание прервалось — краска сползает';
-        cur = Math.max(0, cur - rate / 100 * dt);
+        quietT += dt;
+        if (quietT > 0.35) {
+          receding = true; kind = 'bad';
+          msg = 'Дыхание прервалось — краска сползает';
+          cur = Math.max(0, cur - rate / 100 * dt);
+        } else {
+          kind = 'good'; msg = 'Продолжайте плавный выдох…';
+        }
       } else {
+        quietT = 0;
         if (m.transientFiltered) { kind = 'warn'; msg = 'Резкий звук (клавиши) отфильтрован — нужен ровный выдох'; }
         else msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте: ' + PHRASES[idx] : 'Сделайте плавный выдох: ' + PHRASES[idx];
       }
