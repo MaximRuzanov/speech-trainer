@@ -176,9 +176,9 @@
   }
   async function doStartMic(quiet, keepMode) {
     if (settings.mode !== 'mic') setMode('mic', true);
-    starting = true; micBtn.disabled = true; micBtn.textContent = 'Запрашиваю доступ…';
+    micBtn.disabled = true; micBtn.textContent = 'Запрашиваю доступ…';
     var res = await engine.start();
-    starting = false; micBtn.disabled = false;
+    micBtn.disabled = false;
     if (!res.ok) {
       refreshMicBtn();
       if (!quiet && !keepMode) { setMode('manual', true); showMsg(res.error + ' Включён режим «Без микрофона».'); openDrawer(true); }
