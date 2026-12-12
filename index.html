@@ -7,7 +7,7 @@
 <meta name="description" content="Плавная речь — тренажёр речевого дыхания и мягкой голосоподачи: забор, свеча, парусник, шёлковая волна, фразы и чтение рассказа на выдохе.">
 <title>Плавная речь — тренажёр дыхания и плавной речи</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%233B8686'/%3E%3Cpath d='M12 38c7-9 13 9 20 0s13-9 20 0' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="stylesheet" href="styles.css?v=9">
 <script>try{var t=localStorage.getItem('rt.theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
 </head>
 <body>
@@ -36,7 +36,7 @@
     <div id="micControls">
       <div class="row gap wrap">
         <button type="button" id="micBtn" class="btn primary">Включить микрофон</button>
-        <button type="button" id="calBtn" class="btn" disabled>Калибровка (2 шага)</button>
+        <button type="button" id="calBtn" class="btn" disabled>Калибровка (5 + 5 с)</button>
       </div>
       <label class="slider" for="sens">
         <span>Чувствительность</span>
@@ -44,7 +44,7 @@
         <output id="sensOut" class="num">60</output>
       </label>
       <div class="db-line"><span id="dbOut" class="num">— дБ</span><span class="muted">порог <b id="thrOut" class="num">—</b></span></div>
-      <p class="hint">Тихий выдох — ползунок вправо. Если уровень скачет — нажмите «Калибровка (2 шага)»: тишина и ровный выдох.</p>
+      <p class="hint">Тихий выдох — ползунок вправо. Если уровень скачет — нажмите «Калибровка (5 + 5 с)»: тишина и ровный выдох.</p>
     </div>
     <p id="manualHint" class="hint" hidden>Режим без микрофона: под сценой появится кнопка «Удерживайте — выдох» и таймер.</p>
     <p id="micMsg" class="note" role="status" aria-live="polite" hidden></p>
@@ -55,7 +55,8 @@
     <div class="seg groups" id="groupSeg" role="tablist">
       <button type="button" class="seg-btn" data-group="breath">Дыхание</button>
       <button type="button" class="seg-btn is-on" data-group="exhale">Выдох</button>
-      <button type="button" class="seg-btn" data-group="speech">Речь</button>
+      <button type="button" class="seg-btn" data-group="voice">Голос</button>
+      <button type="button" class="seg-btn" data-group="speech">Логопедия</button>
     </div>
     <div class="chips" id="chips" role="tablist"></div>
   </nav>
@@ -232,6 +233,140 @@
         <p class="safe">Как правильно: на паузе — короткий спокойный вдох носом, плечи опущены; каждый отрезок читайте на одном плавном выдохе, не «дотягивая» воздух. При лёгком головокружении — сделайте паузу.</p>
       </details>
     </section>
+
+    <!-- Выдох 1:2 (Pursed-Lip) -->
+    <section id="tab-pursed" class="panel" hidden>
+      <div class="scene scene-breath">
+        <div class="breath-stage">
+          <div class="breath-ring"></div>
+          <div id="pursedCircle" class="breath-circle"></div>
+          <div class="breath-text"><div id="pursedPhase" class="phase" aria-live="polite">Готовы?</div><div id="pursedCount" class="count num">—</div></div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="seg" id="pursedSeg" role="group" aria-label="Ритм выдоха">
+          <button type="button" class="seg-btn is-on" data-v="3-6">3–6 (1:2)</button>
+          <button type="button" class="seg-btn" data-v="4-8">4–8 (1:2)</button>
+          <button type="button" class="seg-btn" data-v="4-6">4–6 мягко</button>
+        </div>
+        <button type="button" id="pursedStart" class="btn primary">Старт</button>
+        <span id="pursedCycles" class="stat num">Циклов: 0</span>
+      </div>
+      <p class="desc">Вдохните носом, затем мягко выдыхайте через слегка сомкнутые губы вдвое дольше вдоха — это снимает напряжение и удлиняет речевой выдох.</p>
+    </section>
+
+    <!-- Ступенчатый выдох (Белякова–Дьякова) -->
+    <section id="tab-stepped" class="panel" hidden>
+      <div class="scene scene-stepped">
+        <div class="stepped-stage">
+          <div id="steppedPhase" class="phase" aria-live="polite">Нажмите «Старт»</div>
+          <div id="steppedCount" class="count num">—</div>
+          <div id="steppedBars" class="step-bars" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <div class="seg" id="steppedSeg" role="group" aria-label="Количество ступеней">
+          <button type="button" class="seg-btn is-on" data-v="3">3 ступени</button>
+          <button type="button" class="seg-btn" data-v="4">4 ступени</button>
+        </div>
+        <button type="button" id="steppedStart" class="btn primary">Старт</button>
+        <span id="steppedCycles" class="stat num">Циклов: 0</span>
+      </div>
+      <p class="desc">Один спокойный вдох распределяется на 3–4 коротких дозированных выдоха с паузами без добора воздуха — тренирует контроль опоры дыхания.</p>
+    </section>
+
+    <!-- Счёт на одном выдохе -->
+    <section id="tab-count" class="panel" hidden>
+      <div class="scene">
+        <canvas id="countCv" aria-label="Счёт на одном выдохе"></canvas>
+      </div>
+      <div class="strip-slot"></div>
+      <div id="countCue" class="cue" aria-live="polite">Считайте вслух «1, 2, 3…» на одном ровном выдохе</div>
+      <div class="toolbar">
+        <div class="seg" id="countGoalSeg" role="group" aria-label="Цель счёта">
+          <button type="button" class="seg-btn" data-v="7">До 7</button>
+          <button type="button" class="seg-btn is-on" data-v="10">До 10</button>
+          <button type="button" class="seg-btn" data-v="15">До 15</button>
+        </div>
+        <button type="button" id="countReset" class="btn">Сбросить</button>
+        <span id="countRes" class="stat num">Счёт: 0 / 10</span>
+      </div>
+      <p class="desc">Считайте ровно и спокойно в зелёном коридоре без добора воздуха — воздушный шар плавно поднимается по ступеням.</p>
+    </section>
+
+    <!-- Резонансное мычание (SOVT) -->
+    <section id="tab-sovt" class="panel" hidden>
+      <div class="scene">
+        <canvas id="sovtCv" aria-label="Резонансное мычание SOVT"></canvas>
+      </div>
+      <div class="strip-slot"></div>
+      <div id="sovtCue" class="cue" aria-live="polite">Тяните «м-м-м» мягко — губы чуть вибрируют, горло свободно</div>
+      <div class="toolbar">
+        <div class="seg" id="sovtSeg" role="group" aria-label="Звук SOVT">
+          <button type="button" class="seg-btn is-on" data-v="м-м-м">м-м-м</button>
+          <button type="button" class="seg-btn" data-v="в-в-в">в-в-в</button>
+          <button type="button" class="seg-btn" data-v="з-з-з">з-з-з</button>
+        </div>
+        <button type="button" id="sovtReset" class="btn">Сбросить</button>
+        <span id="sovtRes" class="stat num">Ровное мычание: 0.0 с</span>
+      </div>
+      <p class="desc">Клиническая техника SOVT (Тице): мягкое мычание на звонком щелевом или сонорном звуке снимает зажим со связок и выравнивает голос.</p>
+    </section>
+
+    <!-- Плавное скольжение тона (Глиссандо) -->
+    <section id="tab-gliss" class="panel" hidden>
+      <div class="scene">
+        <canvas id="glissCv" aria-label="Плавное скольжение тона"></canvas>
+      </div>
+      <div class="strip-slot"></div>
+      <div id="glissCue" class="cue" aria-live="polite">Потяните «у-у-у» или «м-м-м» плавно по дуге вверх и вниз</div>
+      <div class="toolbar">
+        <div class="seg" id="glissSeg" role="group" aria-label="Траектория тона">
+          <button type="button" class="seg-btn is-on" data-v="arc">Дуга</button>
+          <button type="button" class="seg-btn" data-v="up">Вверх</button>
+          <button type="button" class="seg-btn" data-v="down">Вниз</button>
+        </div>
+        <button type="button" id="glissReset" class="btn">Сбросить</button>
+        <span id="glissRes" class="stat num">Проходов: 0</span>
+      </div>
+      <p class="desc">Плавно скользите голосом по высоте без скачков и обрывов — развивает гибкость интонации и мягкость фонации.</p>
+    </section>
+
+    <!-- Артикуляционная гимнастика -->
+    <section id="tab-artic" class="panel" hidden>
+      <div class="scene scene-artic">
+        <div class="artic-card">
+          <div id="articProg" class="artic-prog">Упражнение 1 из 5</div>
+          <h2 id="articTitle" class="artic-title">Расслабление челюсти</h2>
+          <p id="articDesc" class="artic-desc"></p>
+          <div class="artic-timer num" id="articTimer">20 с</div>
+          <div class="asr-track"><div id="articBar" class="asr-bar"></div></div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button type="button" id="articStart" class="btn primary">Старт</button>
+        <button type="button" id="articNext" class="btn">Следующее</button>
+      </div>
+      <p class="desc">Короткая разминка перед речевыми упражнениями: снимает зажим челюсти, губ и языка.</p>
+    </section>
+
+    <!-- Слитная фонация / Растянутые слоги -->
+    <section id="tab-syllables" class="panel" hidden>
+      <div class="scene scene-phrase">
+        <div id="syllText" class="phrase-text"></div>
+      </div>
+      <div id="syllCue" class="cue" aria-live="polite">Нажмите «Старт» — тяните каждый слог мягко, без обрывов</div>
+      <div class="toolbar">
+        <div class="seg" id="syllSeg" role="group" aria-label="Тип цепочек">
+          <button type="button" class="seg-btn" data-v="vowels">Гласные</button>
+          <button type="button" class="seg-btn is-on" data-v="syll">Слоги</button>
+          <button type="button" class="seg-btn" data-v="links">Связки слов</button>
+        </div>
+        <button type="button" id="syllStart" class="btn primary">Старт</button>
+        <button type="button" id="syllNext" class="btn">Следующая</button>
+      </div>
+      <p class="desc">Техника Fluency Shaping: слегка растягивайте гласные и переходите от слога к слогу единым плавным потоком без жёстких пауз.</p>
+    </section>
   </main>
 
   <div id="parking" hidden>
@@ -284,8 +419,9 @@
     <p>Все дыхательные упражнения и офлайн-распознавание (Vosk) работают локально в браузере без отправки аудио на наши серверы. В Chrome и Safari режим «Слова» использует встроенное распознавание речи браузера.</p>
   </footer>
 </div>
-<script src="audio-engine.js?v=8"></script>
-<script src="vosk-asr.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="audio-engine.js?v=9"></script>
+<script src="vosk-asr.js?v=9"></script>
+<script src="exercises-extra.js?v=9"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

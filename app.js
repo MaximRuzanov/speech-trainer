@@ -71,12 +71,24 @@
     candle: '<path d="M9 21v-9.5h6V21M12 11.5V9"/><path d="M12 8.5c-1.8-1.6-.4-4.4 0-5.5.6 1.4 2 3.6 0 5.5z"/>',
     sail: '<path d="M12 3v13M12 4.5c3.8 2.8 5.8 6.4 6 11H12M11 7c-2.6 2-4.2 4.8-4.5 8.5H11"/><path d="M3 19.5c2 1.4 4 1.4 6 0s4-1.4 6 0 4 1.4 6 0"/>',
     wave: '<path d="M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3.5 5-1.5"/><path d="M2 17c2.5-2.6 5-2.6 7.5 0s5 2.6 7.5 0" opacity=".55"/>',
+    pursed: '<circle cx="12" cy="12" r="7"/><path d="M8 12h8"/>',
+    stepped: '<path d="M4 17h4v-4h4V9h4V5h4"/>',
+    count: '<circle cx="12" cy="9" r="5"/><path d="M12 14v6M9 20h6"/>',
+    sovt: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" opacity=".55"/><circle cx="12" cy="12" r="10" opacity=".28"/>',
+    gliss: '<path d="M3 17Q12 3 21 17"/>',
+    artic: '<circle cx="12" cy="12" r="8"/><path d="M8.5 14.5c1.5 1.5 5.5 1.5 7 0"/>',
+    syllables: '<path d="M3 12h4l2-4 3 8 2-4h7"/>',
     phrases: '<path d="M4 5h16v10H9.5L5 19v-4H4z"/><path d="M8 9h8M8 12h5"/>',
     story: '<path d="M3.5 5.5c3-1.2 6-1 8.5 1v13c-2.5-2-5.5-2.2-8.5-1zM20.5 5.5c-3-1.2-6-1-8.5 1v13c2.5-2 5.5-2.2 8.5-1z"/>'
   };
-  var GROUPS = { breath: [['breath', 'Диафрагма']], exhale: [['paint', 'Забор'], ['candle', 'Свеча'], ['sail', 'Парусник'], ['wave', 'Шёлковая волна']], speech: [['phrases', 'Фразы'], ['story', 'Рассказ']] };
-  var ALL_TABS = ['breath', 'paint', 'candle', 'sail', 'wave', 'phrases', 'story'];
-  var group = 'exhale', tab = 'paint', lastInGroup = { breath: 'breath', exhale: 'paint', speech: 'phrases' };
+  var GROUPS = {
+    breath: [['breath', 'Диафрагма'], ['pursed', 'Выдох 1:2'], ['stepped', 'Ступенчатый выдох']],
+    exhale: [['candle', 'Свеча'], ['paint', 'Забор'], ['sail', 'Парусник'], ['count', 'Счёт на выдохе']],
+    voice: [['wave', 'Шёлковая волна'], ['sovt', 'Мычание (SOVT)'], ['gliss', 'Глиссандо']],
+    speech: [['artic', 'Артикуляция'], ['syllables', 'Слитная фонация'], ['phrases', 'Фразы'], ['story', 'Рассказ']]
+  };
+  var ALL_TABS = ['breath', 'pursed', 'stepped', 'candle', 'paint', 'sail', 'count', 'wave', 'sovt', 'gliss', 'artic', 'syllables', 'phrases', 'story'];
+  var group = 'exhale', tab = 'paint', lastInGroup = { breath: 'breath', exhale: 'paint', voice: 'wave', speech: 'phrases' };
   var chipsEl = $('chips'), groupBtns = $('groupSeg').querySelectorAll('.seg-btn');
   function groupOf(t) { for (var g in GROUPS) { for (var i = 0; i < GROUPS[g].length; i++) if (GROUPS[g][i][0] === t) return g; } return 'exhale'; }
   function renderNav() {
@@ -93,7 +105,7 @@
   }
   for (var gi = 0; gi < groupBtns.length; gi++) groupBtns[gi].addEventListener('click', function (e) { showTab(lastInGroup[e.currentTarget.getAttribute('data-group')]); });
 
-  var MIC_TABS = { paint: 1, candle: 1, sail: 1, wave: 1 };
+  var MIC_TABS = { paint: 1, candle: 1, sail: 1, count: 1, wave: 1, sovt: 1, gliss: 1 };
   function isSpeechTab(n) { return n === 'phrases' || n === 'story'; }
   function usesMic(n) { return !!MIC_TABS[n]; }
   var micWasOn = false;
@@ -110,6 +122,7 @@
     if (need && sc) { if (micOverlay.parentNode !== sc) sc.appendChild(micOverlay); micOverlay.hidden = false; }
     else micOverlay.hidden = true;
   }
+  var extra = null;
   function showTab(name) {
     var prev = tab;
     tab = name; group = groupOf(name); lastInGroup[group] = name;
@@ -118,7 +131,8 @@
     if (name !== 'breath') Breath.stop();
     if (name !== 'phrases') Phrases.cancel();
     if (name !== 'story') Story.pause();
-    engine.setProfile(name === 'paint' || name === 'candle' || name === 'sail' ? 'breath' : 'voice');
+    if (extra) extra.stopAll();
+    engine.setProfile(name === 'paint' || name === 'candle' || name === 'sail' || name === 'count' ? 'breath' : 'voice');
     engine.setGraceMs(name === 'paint' || name === 'sail' ? 65 : name === 'candle' ? 90 : 120);
     corridorEl.hidden = !(name === 'sail' || engine.breathDb != null);
     if (isSpeechTab(prev) && !isSpeechTab(name)) Speech.stop();
@@ -231,7 +245,7 @@
     setRing(1, 'done', '', true);
     calTitle.textContent = 'Готово — коридор настроен';
     calSub.textContent = msg;
-    calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+    calBtn.textContent = 'Калибровка (5 + 5 с)'; calBtn.disabled = !engine.micOn;
     sens.value = engine.sensitivity; sensOut.textContent = engine.sensitivity;
     settings.sens = engine.sensitivity;
     settings.noiseDb = engine.noiseDb;
@@ -248,9 +262,9 @@
     calTitle.textContent = 'Спокойно выдохните «ф-ф-ф»';
     calSub.textContent = 'Запоминаем силу Вашего ровного выдоха';
     calLiveWrap.hidden = false; calActions.hidden = true; calLiveBar.style.width = '0%';
-    setRing(0, 'step2', '3', false);
-    engine.calibrateBreath(calNoiseDb, 3000, function (p, lv) {
-      var left = Math.max(1, Math.ceil((1 - p) * 3));
+    setRing(0, 'step2', '5', false);
+    engine.calibrateBreath(calNoiseDb, 5000, function (p, lv) {
+      var left = Math.max(1, Math.ceil((1 - p) * 5));
       setRing(p, 'step2', String(left), false);
       calLiveBar.style.width = Math.round(clamp(lv * 100, 0, 100)) + '%';
       calBtn.textContent = 'Шаг 2/2… ' + Math.round(p * 100) + '%';
@@ -260,13 +274,13 @@
         calSub.textContent = 'Поднесите микрофон чуть ближе и выдохните «ф-ф-ф» ровнее';
         calLiveBar.style.width = '0%';
         calActions.hidden = false;
-        calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+        calBtn.textContent = 'Калибровка (5 + 5 с)'; calBtn.disabled = !engine.micOn;
         return;
       }
       finishCalOverlay('Порог ' + Math.round(r.thresholdDb) + ' дБ · Ваш выдох ' + Math.round(r.breathDb) + ' дБ', true);
     }, function (err) {
       placeCalOverlay(false);
-      calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+      calBtn.textContent = 'Калибровка (5 + 5 с)'; calBtn.disabled = !engine.micOn;
       showMsg(err && err.message ? err.message : 'Не удалось выполнить калибровку.');
     });
   }
@@ -283,14 +297,14 @@
     openDrawer(false);
     calBtn.disabled = true;
     calStep1.className = 'cal-step is-on'; calStep2.className = 'cal-step';
-    calTitle.textContent = 'Помолчите 2 секунды';
+    calTitle.textContent = 'Помолчите 5 секунд';
     calSub.textContent = 'Замеряем фон комнаты';
     calLiveWrap.hidden = true; calActions.hidden = true;
-    setRing(0, '', '2', false);
+    setRing(0, '', '5', false);
     placeCalOverlay(true);
-    showMsg('Калибровка: шаг 1 — тишина (2 с)…', true);
-    engine.calibrateSilence(2000, function (p) {
-      var left = Math.max(1, Math.ceil((1 - p) * 2));
+    showMsg('Калибровка: шаг 1 — тишина (5 с)…', true);
+    engine.calibrateSilence(5000, function (p) {
+      var left = Math.max(1, Math.ceil((1 - p) * 5));
       setRing(p, '', String(left), false);
       calBtn.textContent = 'Шаг 1/2… ' + Math.round(p * 100) + '%';
     }).then(function (r) {
@@ -298,7 +312,7 @@
       runCalStep2();
     }, function (err) {
       placeCalOverlay(false);
-      calBtn.textContent = 'Калибровка (2 шага)'; calBtn.disabled = !engine.micOn;
+      calBtn.textContent = 'Калибровка (5 + 5 с)'; calBtn.disabled = !engine.micOn;
       showMsg(err && err.message ? err.message : 'Не удалось выполнить калибровку.');
     });
   }
@@ -307,7 +321,7 @@
     finishCalOverlay('Порог настроен по тишине (' + Math.round(engine.thresholdDb) + ' дБ).', false);
   });
   calBtn.addEventListener('click', function () { runCalibration(false); });
-  engine.onStatus(function (t) { showMsg(t); openDrawer(true); });
+  engine.onStatus(function (t) { showMsg(t); if (!calOverlay || calOverlay.hidden) openDrawer(true); });
   sens.addEventListener('input', function () { sensOut.textContent = sens.value; engine.setSensitivity(sens.value); settings.sens = +sens.value; saveSettings(); });
   if (settings.noiseDb != null && settings.breathDb != null) engine.setCalibration(settings.noiseDb, settings.breathDb);
   else engine.setSensitivity(settings.sens);
@@ -759,6 +773,7 @@
       try { sessionStorage.setItem('rt.asr', 'vosk'); } catch (e) { /* ignore */ }
       if (rec) { try { rec.onend = null; rec.abort(); } catch (x) { /* ignore */ } rec = null; }
       window.VoskASR.start({
+        noiseDb: engine.noiseDb,
         onText: function (txt) { if (want && owner && owner.onText) owner.onText(txt); },
         onProgress: function (p) { if (want && owner && owner.onProgress) owner.onProgress(p); },
         onReady: function () { if (want && owner && owner.onReady) owner.onReady('vosk'); },
@@ -1000,7 +1015,7 @@
       if (state !== 'idle') { cancel(); return; }
       resEl.textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
-      if (mode === 'sr' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
+      if (mode === 'sr' && settings.mode === 'manual') { cue('Для режима „Слова“ нужен микрофон — включите его в меню микрофона или выберите „Автотемп“', 'wait'); toast('Выбран режим „Без микрофона“. Для „Слов“ включите микрофон или выберите „Автотемп“.', 4500); return; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       render();
       if (mode === 'sr') { state = 'listen'; heardEl.textContent = ''; paint(0); cue(liveCue()); Speech.start(listener); }
@@ -1177,7 +1192,7 @@
       if (cur >= chunks.length) build();
       $('stResult').textContent = ''; noteEl.hidden = true;
       var mode = settings.speech;
-      if (mode === 'sr' && settings.mode === 'manual') { manualToAuto(); mode = 'auto'; }
+      if (mode === 'sr' && settings.mode === 'manual') { cue('Для режима „Слова“ нужен микрофон — включите его в меню микрофона или выберите „Автотемп“', 'wait'); toast('Выбран режим „Без микрофона“. Для „Слов“ включите микрофон или выберите „Автотемп“.', 4500); return; }
       startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
       lastTs = performance.now(); clock = 0;
       if (mode === 'sr') { state = 'listen'; Speech.start(listener); }
@@ -1391,13 +1406,18 @@
     return { init: init, frame: frame, resize: resize, _state: function () { return { soft: soft, hard: hard, marks: marks.length }; } };
   })();
 
+  extra = window.ExtraExercises ? window.ExtraExercises.init({ setText: setText }) : null;
+
   /* ---------- главный цикл ---------- */
   engine.subscribe(function (m) {
     renderMic(m);
     if (tab === 'paint') Paint.frame(m);
     else if (tab === 'candle') Candle.frame(m);
     else if (tab === 'sail') Sail.frame(m);
+    else if (tab === 'count' && extra) extra.Count.frame(m);
     else if (tab === 'wave') Wave.frame(m);
+    else if (tab === 'sovt' && extra) extra.Sovt.frame(m);
+    else if (tab === 'gliss' && extra) extra.Gliss.frame(m);
     else if (tab === 'phrases') Phrases.frame(m);
     else if (tab === 'story') Story.frame(m);
   });

@@ -228,3 +228,56 @@ details.method p.safe { color: var(--muted); }
 .asr-load[hidden]{display:none}
 .asr-load .bar{height:6px;border-radius:999px;background:var(--line);overflow:hidden}
 .asr-load .bar-fill{height:100%;width:0%;background:var(--teal);transition:width .18s ease}
+
+/* ===== v9: 4 раздела на 360px, лента чипов с fade, новые упражнения ===== */
+.seg.groups {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+}
+.seg.groups .seg-btn {
+  white-space: nowrap;
+  text-align: center;
+  padding-inline: 6px;
+}
+.chips {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+  mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 90%, transparent 100%);
+}
+.chips::-webkit-scrollbar { display: none; }
+.chips .chip { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 480px) {
+  .seg.groups .seg-btn { font-size: 0.78rem; padding: 7px 4px; }
+}
+.scene-stepped, .scene-artic {
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px 20px; text-align: center;
+}
+.stepped-stage { width: 100%; max-width: 440px; }
+.step-bars {
+  display: flex; gap: 10px; justify-content: center; margin-top: 22px;
+}
+.step-pill {
+  position: relative; flex: 1; height: 34px; border-radius: 999px;
+  background: var(--line); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+}
+.step-pill i {
+  position: absolute; left: 0; top: 0; bottom: 0; width: 0%;
+  background: var(--teal); transition: width 0.08s linear;
+}
+.step-pill.is-done i { background: var(--sage); }
+.step-pill span {
+  position: relative; z-index: 1; font-size: 0.85rem; font-weight: 700; color: var(--ink);
+}
+.step-pill.is-on span, .step-pill.is-done span { color: #fff; }
+.artic-card { width: 100%; max-width: 440px; }
+.artic-prog { font-size: 0.82rem; font-weight: 600; color: var(--teal); margin-bottom: 6px; }
+.artic-title { margin: 0 0 10px; font-size: 1.35rem; font-weight: 700; color: var(--ink); }
+.artic-desc { margin: 0 0 18px; font-size: 0.95rem; line-height: 1.5; color: var(--muted); }
+.artic-timer { font-size: 1.6rem; font-weight: 700; color: var(--ink); margin-bottom: 10px; }

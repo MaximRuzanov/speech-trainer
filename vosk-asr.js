@@ -137,7 +137,7 @@
     // Запрашиваем микрофон сразу, пока активен клик пользователя
     var micStream;
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } });
     } catch (e1) {
       var n1 = e1 && e1.name;
       if (n1 === 'NotAllowedError' || n1 === 'PermissionDeniedError' || n1 === 'SecurityError') {
@@ -190,8 +190,18 @@
 
       source = ctx.createMediaStreamSource(stream);
       proc = ctx.createScriptProcessor(4096, 1, 1);
+      var gateDb = (o && typeof o.noiseDb === "number" && isFinite(o.noiseDb)) ? Math.max(-52, Math.min(-32, o.noiseDb + 7)) : -45;
+      var gateRms = Math.pow(10, gateDb / 20);
+      var hangUntil = 0;
       proc.onaudioprocess = function (ev) {
         if (!active || !rec || myId !== sessionId) return;
+        var ch = ev.inputBuffer.getChannelData(0);
+        var sum = 0;
+        for (var i = 0; i < ch.length; i++) sum += ch[i] * ch[i];
+        var rms = Math.sqrt(sum / ch.length);
+        var now = performance.now();
+        if (rms >= gateRms) hangUntil = now + 350;
+        if (now > hangUntil) return;
         try { rec.acceptWaveform(ev.inputBuffer); } catch (e) { /* ignore */ }
       };
       sink = ctx.createGain();
