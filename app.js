@@ -21,7 +21,10 @@
   var LS = { get: function (k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
              set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } } };
   var settings = Object.assign({ mode: 'mic', target: 6, strict: 'mid', sens: 50, preset: '4-2-6', len: 'short', pace: 'slow' }, LS.get('rt.settings', {}));
-  if (settings.v !== 2) { settings.v = 2; settings.sens = 60; }
+  if (settings.v !== 2 && settings.v !== 3) { settings.sens = 60; }
+  settings.v = 3;
+  if (!settings.speech) settings.speech = 'sr';
+  if (!settings.story) settings.story = 'short';
   var stats = Object.assign({ paintDone: 0, totalPlanks: 0, bestExhale: 0, bestCandle: 0, smoothSum: 0, smoothT: 0 }, LS.get('rt.stats', {}));
   var saveTimer = 0;
   function saveSoon() { if (saveTimer) return; saveTimer = setTimeout(function () { saveTimer = 0; LS.set('rt.stats', stats); LS.set('rt.settings', settings); }, 400); }
@@ -54,7 +57,10 @@
   /* ---------- вкладки ---------- */
   var tab = 'paint';
   var tabs = document.querySelectorAll('.tab');
+  var micWasOn = false;
+  function isSpeechTab(n) { return n === 'phrases' || n === 'story'; }
   function showTab(name) {
+    var prev = tab;
     tab = name;
     for (var i = 0; i < tabs.length; i++) {
       var on = tabs[i].getAttribute('data-tab') === name;
@@ -62,9 +68,19 @@
       tabs[i].setAttribute('aria-selected', on ? 'true' : 'false');
       $('tab-' + tabs[i].getAttribute('data-tab')).hidden = !on;
     }
-    $('micPanel').hidden = (name === 'breath');
+    $('micPanel').hidden = (name === 'breath' || isSpeechTab(name));
     if (name !== 'breath') Breath.stop();
     if (name !== 'phrases') Phrases.cancel();
+    if (name !== 'story') Story.pause();
+    // мгновенная реакция на прерывание выдоха в «Красим забор», небольшое окно — для свечи
+    engine.setGraceMs(name === 'paint' ? 0 : 80);
+    // распознавание речи и дыхательный микрофон не должны конфликтовать (iOS Safari / Chrome)
+    if (isSpeechTab(name) && engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
+    if (!isSpeechTab(name) && isSpeechTab(prev)) Speech.stop();
+    if ((name === 'paint' || name === 'candle') && micWasOn && settings.mode === 'mic' && !engine.micOn) {
+      micWasOn = false;
+      engine.start().then(function (r) { refreshMicBtn(); if (!r.ok) showMsg(r.error); });   // клик по вкладке = жест пользователя
+    }
   }
   for (var ti = 0; ti < tabs.length; ti++) tabs[ti].addEventListener('click', function (e) { showTab(e.currentTarget.getAttribute('data-tab')); });
 
@@ -193,7 +209,7 @@
   /* ==================== 1. Красим забор ==================== */
   var Paint = (function () {
     var N = 8, X0 = 38, W = 80, GAP = 12, YB = 330, YT = 58, H = YB - YT;
-    var PHRASES = ['Ф-ф-ф…', 'Ш-ш-ш…', 'С-с-с…', 'М-м-м…', 'О-о-о…', 'Плавный выдох', 'Мягкий голос', 'Спокойная речь'];
+    var PHRASES = ['Ф-ф-ф…', 'Ш-ш-ш…', 'С-с-с…', 'Х-х-х… (тёплый выдох)', 'Ф-ф-ф длинно', 'Ш-ш-ш тише', 'С-с-с ровно', 'Плавный выдох'];
     var COLORS = ['#6fa88b', '#3f8a8c', '#c8714f', '#d9a24d', '#8c7bb5', '#5b9bc7', '#d4788f', '#7aa35a'];
     var DARK = ['#4f8268', '#2c6466', '#9c503a', '#a97a2f', '#665890', '#3f7399', '#a85870', '#58793f'];
     var RATES = { soft: 12, mid: 28, hard: 55 };
@@ -318,7 +334,8 @@
         msg = 'Дыхание прервалось — краска сползает';
         cur = Math.max(0, cur - rate / 100 * dt);
       } else {
-        msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте: ' + PHRASES[idx] : 'Сделайте плавный выдох: ' + PHRASES[idx];
+        if (m.transientFiltered) { kind = 'warn'; msg = 'Резкий звук (клавиши) отфильтрован — нужен ровный выдох'; }
+        else msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте: ' + PHRASES[idx] : 'Сделайте плавный выдох: ' + PHRASES[idx];
       }
 
       if (!done && cur >= 1) {
@@ -472,7 +489,8 @@
         for (var i = 0; i < want; i++) launch(i);
       } else {
         strongT = 0;
-        msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте на свечу' : 'Подуйте на свечу мягко и ровно';
+        if (m.transientFiltered) { kind = 'warn'; msg = 'Резкий звук (клавиши) отфильтрован — нужен ровный выдох'; }
+        else msg = m.mode === 'manual' ? 'Удерживайте кнопку и выдыхайте на свечу' : 'Подуйте на свечу мягко и ровно';
         target = Math.sin(m.t / 700) * 2.5;
       }
       if (!ready) out = false;
@@ -556,6 +574,89 @@
     return { stop: stop };
   })();
 
+  /* ==================== Распознавание речи (Web Speech API) ==================== */
+  var Speech = (function () {
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var rec = null, want = false, owner = null, base = 0, lastLen = 0, restarts = 0;
+    function supported() { return !!SR; }
+    function start(o) {
+      owner = o; want = true; base = 0; lastLen = 0; restarts = 0;
+      if (engine.micOn) { micWasOn = true; engine.stopMic(); refreshMicBtn(); }
+      if (rec) { try { rec.onend = null; rec.abort(); } catch (x) { /* ignore */ } }
+      rec = new SR();
+      rec.lang = 'ru-RU'; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+      rec.onresult = function (ev) {
+        lastLen = ev.results.length;
+        var txt = '';
+        for (var i = base; i < ev.results.length; i++) txt += ' ' + ev.results[i][0].transcript;
+        if (owner && owner.onText) owner.onText(txt.trim());
+      };
+      rec.onerror = function (ev) {
+        var err = ev && ev.error;
+        if (err === 'no-speech' || err === 'aborted') return;
+        var msg = err === 'not-allowed' || err === 'service-not-allowed'
+          ? 'Доступ к микрофону для распознавания речи запрещён. Разрешите микрофон и распознавание речи в настройках браузера (iPhone: Настройки → Safari → Микрофон; также должна быть включена Siri/Диктовка).'
+          : err === 'network' ? 'Сервис распознавания речи браузера недоступен (нет связи). Проверьте интернет или включите режим «Автотемп».'
+          : err === 'audio-capture' ? 'Микрофон не найден или занят другим приложением.'
+          : 'Ошибка распознавания речи: ' + err + '. Попробуйте ещё раз.';
+        want = false;
+        if (owner && owner.onError) owner.onError(msg);
+      };
+      rec.onend = function () {
+        if (want && restarts < 200) {
+          restarts++; base = 0; lastLen = 0;
+          if (owner && owner.onRestart) owner.onRestart();
+          try { rec.start(); } catch (x) { setTimeout(function () { if (want) { try { rec.start(); } catch (y) { /* ignore */ } } }, 250); }
+        } else if (owner && owner.onStop) owner.onStop();
+      };
+      try { rec.start(); } catch (x) { want = false; if (owner && owner.onError) owner.onError('Не удалось запустить распознавание речи.'); }
+    }
+    function resetBase() { base = lastLen; }
+    function stop() { want = false; if (rec) { try { rec.stop(); } catch (x) { /* ignore */ } } }
+    return { supported: supported, start: start, stop: stop, resetBase: resetBase, isOn: function () { return want; } };
+  })();
+
+  /* ---------- сопоставление распознанных слов с текстом ---------- */
+  var Match = (function () {
+    function norm(s) {
+      return String(s).toLowerCase().replace(/ё/g, 'е').replace(/[‐-―-]/g, ' ').replace(/[^a-zа-я0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    }
+    function lev(a, b) {
+      if (Math.abs(a.length - b.length) > 2) return 9;
+      var prev = [], cur, i, j;
+      for (j = 0; j <= b.length; j++) prev[j] = j;
+      for (i = 1; i <= a.length; i++) {
+        cur = [i];
+        for (j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        prev = cur;
+      }
+      return prev[b.length];
+    }
+    function word(a, b) {
+      if (a === b) return true;
+      var mn = Math.min(a.length, b.length);
+      if (mn < 3) return false;
+      var cp = 0; while (cp < mn && a[cp] === b[cp]) cp++;
+      if (cp >= Math.max(3, mn - 2)) return true;           // окончания/падежи
+      if (mn >= 4 && lev(a, b) <= (mn >= 7 ? 2 : 1)) return true;
+      return false;
+    }
+    /* targets — нормализованные слова, heard — распознанные. Возвращает число подряд совпавших и признак завершения. */
+    function progress(targets, heard) {
+      var p = 0, n = targets.length, lastHit = false;
+      for (var k = 0; k < heard.length && p < n; k++) {
+        var h = heard[k];
+        if (word(h, targets[p])) p++;
+        else if (p + 1 < n && word(h, targets[p + 1])) p += 2;                                   // пропущено 1 слово
+        else if (p + 2 < n && targets[p].length <= 3 && targets[p + 1].length <= 3 && word(h, targets[p + 2])) p += 3;
+        if (word(h, targets[n - 1]) && p >= n - 1) lastHit = true;
+      }
+      if (!lastHit && heard.length && word(heard[heard.length - 1], targets[n - 1]) && p >= Math.ceil(0.7 * n)) lastHit = true;
+      return { p: p, complete: p >= n || (lastHit && p >= Math.ceil(0.7 * n)) };
+    }
+    return { norm: norm, progress: progress, word: word };
+  })();
+
   /* ==================== 4. Фразы на выдохе ==================== */
   var Phrases = (function () {
     var BANK = {
@@ -564,13 +665,13 @@
       long: ['Я спокойно делаю вдох, мягко начинаю говорить, и воздуха мне хватает до самого конца этой фразы.', 'Когда я говорю не торопясь, слова получаются чёткими, голос звучит ровно, а дыхание помогает мне.', 'Вечером я люблю гулять по тихой улице, слушать шаги и думать о том, что день прошёл хорошо.', 'Если я чувствую напряжение, то делаю паузу, расслабляю плечи, вдыхаю и продолжаю говорить плавно.']
     };
     var MS = { slow: 360, mid: 280, fast: 215 };
-    var idx = 0, state = 'idle', words = [], starts = [], speakT = 0, lastIdx = -1, clock = 0, inhaleLeft = 0, waitT = 0;
-    var acc = { s: 0, v: 0, t: 0 };
-    var textEl = $('phraseText'), cueEl = $('phraseCue'), resEl = $('phraseResult'), startBtn = $('phraseStart');
-    var barEl = $('phSmoothBar'), valEl = $('phSmoothVal'), hintEl = $('phSmoothHint');
+    var idx = 0, state = 'idle', words = [], targets = [], matched = 0, timer = 0, raf = 0, doneCount = 0;
+    var textEl = $('phraseText'), cueEl = $('phraseCue'), resEl = $('phraseResult'), startBtn = $('phraseStart'), heardEl = $('phHeard'), noteEl = $('phNote');
+    var autoT0 = 0, autoStarts = [], autoTotal = 0;
 
     function list() { return BANK[settings.len] || BANK.short; }
     function syl(w) { var m = w.toLowerCase().match(/[аеёиоуыэюя]/g); return Math.max(1, m ? m.length : 1); }
+    function cue(text, cls) { setCls(cueEl, 'cue' + (cls ? ' ' + cls : '')); setText(cueEl, text); }
     function render() {
       var phrase = list()[idx % list().length];
       textEl.textContent = '';
@@ -579,85 +680,271 @@
         textEl.appendChild(sp); textEl.appendChild(document.createTextNode(' '));
         return { el: sp, text: w };
       });
-      var t = 0; starts = [];
-      words.forEach(function (w) { starts.push(t); t += syl(w.text) * MS[settings.pace]; if (/[,;:]$/.test(w.text)) t += 450; });
-      speakT = t; lastIdx = -1; clock = 0;
+      targets = words.map(function (w) { return Match.norm(w.text).join(''); });
+      matched = 0; paint(0);
+      var t = 0; autoStarts = [];
+      words.forEach(function (w) { autoStarts.push(t); t += syl(w.text) * MS[settings.pace]; if (/[,;:]$/.test(w.text)) t += 450; });
+      autoTotal = t;
     }
-    function cue(text, cls) { setCls(cueEl, 'cue' + (cls ? ' ' + cls : '')); setText(cueEl, text); }
-    function cancel() {
-      if (state !== 'idle') { state = 'idle'; startBtn.textContent = 'Старт'; cue('Нажмите «Старт»'); render(); }
+    function paint(n) { words.forEach(function (w, i) { w.el.className = 'w' + (i < n ? ' spoken' : i === n && state === 'listen' ? ' next' : ''); }); }
+    function setCount() { setText($('phDone'), String(doneCount)); }
+    function nextPhrase() { idx = (idx + 1) % list().length; render(); }
+    function complete() {
+      state = 'flash'; Speech.resetBase();
+      words.forEach(function (w) { w.el.className = 'w spoken'; });
+      cue('✓ Отлично! Следующая фраза…', 'ok'); doneCount++; setCount();
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (state !== 'flash') return;
+        nextPhrase(); heardEl.textContent = '';
+        state = 'listen'; paint(0); cue('Слушаю — читайте фразу');
+      }, 650);
     }
-    function finish() {
-      state = 'idle'; startBtn.textContent = 'Старт'; cue('Готово!');
-      words.forEach(function (w) { w.el.className = 'w done'; });
-      var msg;
-      if (settings.mode === 'mic' && acc.t > 0.2) {
-        msg = 'Фраза прочитана: звук шёл ' + fmtSec(acc.v) + ', ровность ' + Math.round(acc.s / Math.max(0.01, acc.v)) + '%.';
-        if (waitT > 0.6) msg += ' Пауз по ходу: ' + fmtSec(waitT) + ' — попробуйте прочитать на одном плавном выдохе.';
-        else msg += ' Отлично — без пауз!';
-      } else msg = 'Фраза прочитана в автотемпе за ' + fmtSec(speakT / 1000) + '. Возьмите следующую, когда будете готовы.';
-      resEl.textContent = msg;
+    var listener = {
+      onText: function (txt) {
+        if (state !== 'listen') return;
+        setText(heardEl, 'Распознано: ' + (txt.length > 90 ? '…' + txt.slice(-90) : txt));
+        var r = Match.progress(targets, Match.norm(txt));
+        if (r.p > matched) { matched = r.p; paint(matched); }
+        if (r.complete) complete();
+      },
+      onRestart: function () { /* новая сессия распознавания — продолжаем ту же фразу */ },
+      onError: function (msg) { stopAll(); noteEl.hidden = false; noteEl.textContent = msg; },
+      onStop: function () {}
+    };
+    function stopAll() {
+      clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
+      if (Speech.isOn()) Speech.stop();
+      state = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on'); cue('Нажмите «Старт»'); paint(matched);
+    }
+    // автотемп (без распознавания)
+    function autoTick(ts) {
+      if (state !== 'auto') return;
+      var el = ts - autoT0;
+      if (el < 2000) { cue('Вдох… ' + Math.ceil((2000 - el) / 1000), 'inhale'); }
+      else {
+        var c = el - 2000, i = -1;
+        for (var k = 0; k < autoStarts.length; k++) if (c > autoStarts[k]) i = k;
+        cue('Выдох — читаем плавно (автотемп)');
+        words.forEach(function (w, n) { w.el.className = 'w' + (n < i ? ' spoken' : n === i ? ' next' : ''); });
+        if (c >= autoTotal + 300) { doneCount++; setCount(); cue('✓ Готово! Следующая фраза…', 'ok'); nextPhrase(); autoT0 = ts + 700; }
+      }
+      raf = requestAnimationFrame(autoTick);
     }
     function start() {
-      if (state !== 'idle') { cancel(); return; }
-      if (settings.mode === 'mic' && !engine.micOn) {
-        resEl.textContent = 'Сначала включите микрофон (кнопка выше): слова будут подсвечиваться только пока звучит Ваш голос или выдох. Без микрофона выберите режим «Без микрофона» — тогда фраза пойдёт в автотемпе.';
+      if (state !== 'idle') { stopAll(); return; }
+      resEl.textContent = '';
+      if (settings.speech === 'sr' && !Speech.supported()) {
+        noteEl.hidden = false; noteEl.textContent = 'Ваш браузер не поддерживает распознавание речи (Web Speech API). Используйте Safari на iPhone/Mac или Chrome — или режим «Автотемп».';
         return;
       }
-      render(); resEl.textContent = '';
-      acc = { s: 0, v: 0, t: 0 }; waitT = 0;
-      state = 'inhale'; inhaleLeft = 2; cue('Вдох… 2', 'inhale');
-      startBtn.textContent = 'Стоп';
+      noteEl.hidden = true;
+      startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
+      render();
+      if (settings.speech === 'sr') {
+        state = 'listen'; paint(0); heardEl.textContent = '';
+        cue('Слушаю — читайте фразу');
+        Speech.start(listener);
+      } else {
+        state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick);
+      }
     }
     startBtn.addEventListener('click', start);
-    $('phraseNext').addEventListener('click', function () { cancel(); idx = (idx + 1) % list().length; render(); resEl.textContent = ''; });
-    bindSeg('lenSeg', function () { return settings.len; }, function (v) { cancel(); settings.len = v; idx = 0; saveSettings(); render(); resEl.textContent = ''; });
-    bindSeg('paceSeg', function () { return settings.pace; }, function (v) { cancel(); settings.pace = v; saveSettings(); render(); });
-    idx = Math.floor(Math.random() * BANK.short.length);
-    render();
-
-    function frame(m) {
-      var dt = m.dt || 1 / 60;
-      var micMode = m.mode === 'mic';
-      var live = micMode && m.micOn;
-      if (live) {
-        var sc = m.active ? m.smoothnessScore : 0;
-        barEl.style.width = sc + '%'; setText(valEl, m.active ? sc + '%' : 'тишина');
-        setText(hintEl, 'Слова идут только пока звучит Ваш голос/выдох. Чем ровнее и непрерывнее звук — тем выше шкала.');
-      } else {
-        barEl.style.width = '0%'; setText(valEl, '—');
-        setText(hintEl, micMode ? 'Включите микрофон: фраза будет двигаться только под Ваш голос, а шкала покажет ровность.' : 'Режим без микрофона: фраза идёт в автотемпе, ровность не измеряется.');
-      }
-      if (state === 'idle') return;
-      if (micMode && !m.micOn) { cancel(); resEl.textContent = 'Микрофон выключен — упражнение остановлено.'; return; }
-      if (state === 'inhale') {
-        inhaleLeft -= dt;
-        if (inhaleLeft <= 0) { state = 'speak'; clock = 0; }
-        else { cue('Вдох… ' + Math.ceil(inhaleLeft), 'inhale'); return; }
-      }
-      var voice = micMode ? (m.active && !m.calibrating) : true;
-      if (voice) { clock += dt * 1000; cue(micMode ? 'Слышу — читаем плавно' : 'Выдох — читаем плавно (автотемп)'); }
-      else { waitT += clock > 0 ? dt : 0; cue(clock > 0 ? 'Пауза — жду Ваш голос / выдох…' : 'Жду Ваш голос / выдох…', 'wait'); }
-      if (live) { acc.t += dt; if (m.active) { acc.v += dt; acc.s += m.smoothnessScore * dt; } }
-      var i = -1;
-      for (var k = 0; k < starts.length; k++) if (clock > starts[k]) i = k;
-      if (i !== lastIdx) {
-        lastIdx = i;
-        words.forEach(function (w, n) { w.el.className = 'w' + (n < i ? ' done' : n === i ? ' now' : ''); });
-      }
-      if (clock >= speakT + 200) finish();
+    $('phraseNext').addEventListener('click', function () { var was = state; if (was === 'auto') { autoT0 = performance.now(); } nextPhrase(); heardEl.textContent = ''; if (was === 'listen') { Speech.resetBase(); paint(0); } });
+    bindSeg('lenSeg', function () { return settings.len; }, function (v) { settings.len = v; idx = 0; saveSettings(); render(); if (state === 'listen') Speech.resetBase(); });
+    bindSeg('paceSeg', function () { return settings.pace; }, function (v) { settings.pace = v; saveSettings(); render(); });
+    var syncSpeech = bindSeg('speechSeg', function () { return settings.speech; }, function (v) { stopAll(); settings.speech = v; saveSettings(); refreshNote(); });
+    function refreshNote() {
+      $('paceField').hidden = settings.speech !== 'auto';
+      heardEl.hidden = settings.speech !== 'sr';
+      if (settings.speech === 'sr' && !Speech.supported()) { noteEl.hidden = false; noteEl.textContent = 'Ваш браузер не поддерживает распознавание речи. Выберите «Автотемп» или откройте сайт в Safari / Chrome.'; }
+      else noteEl.hidden = true;
     }
-    return { cancel: cancel, frame: frame };
+    if (!Speech.supported() && settings.speech === 'sr') { settings.speech = 'auto'; syncSpeech(); }
+    idx = Math.floor(Math.random() * BANK.short.length);
+    render(); refreshNote();
+    return { cancel: stopAll, _state: function () { return { state: state, idx: idx, matched: matched, done: doneCount }; } };
   })();
+
+  /* ==================== 5. Чтение рассказа на выдохе ==================== */
+  var Story = (function () {
+    var TEXTS = {
+      short: 'Утро было тихим и светлым. Над рекой поднимался лёгкий туман, а в саду пели птицы. Я открыл окно, вдохнул свежий воздух и улыбнулся. День обещал быть спокойным и добрым.',
+      medium: 'В маленьком городе у моря жил старый смотритель маяка. Каждый вечер он поднимался по винтовой лестнице, зажигал огонь и долго смотрел на волны. Корабли видели его свет издалека и спокойно возвращались домой. Смотритель любил эту тишину, шум прибоя и запах солёного ветра. Ему казалось, что вместе с маяком светится и его сердце.',
+      long: 'Осенью мы с дедушкой ходили в лес за грибами. Мы выходили рано утром, когда трава ещё была покрыта росой, а солнце только поднималось над полем. Дедушка шёл не спеша, внимательно смотрел под ноги и рассказывал мне о деревьях, птицах и следах животных. Он говорил, что в лесу нельзя торопиться: лес любит тех, кто идёт тихо и дышит ровно. Мы находили белые грибы под старыми елями, подберёзовики у края болота и целые семьи лисичек в мягком мху. К обеду корзины становились тяжёлыми, а мы садились на поваленное дерево, пили горячий чай из термоса и слушали, как шумят верхушки сосен. Эти прогулки научили меня главному: спокойствие помогает увидеть то, мимо чего легко пройти.'
+    };
+    var chunks = [], cur = 0, matched = 0, state = 'idle', wordsRead = 0, readMs = 0, lastTs = 0, timer = 0, raf = 0, autoT0 = 0;
+    var view = $('storyView'), cueEl = $('storyCue'), heardEl = $('stHeard'), noteEl = $('stNote'), startBtn = $('storyStart');
+    var customEl = $('storyCustom'), customText = LS.get('rt.custom', '') || '';
+
+    function chunkText(text) {
+      var tokens = String(text).replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+      var clauses = [], curC = [];
+      tokens.forEach(function (t) { curC.push(t); if (/[.!?…;:,—–]["»)]*$/.test(t) || t === '—' || t === '–') { clauses.push(curC); curC = []; } });
+      if (curC.length) clauses.push(curC);
+      var out = [], buf = [];
+      function flush() { if (buf.length) { out.push(buf); buf = []; } }
+      clauses.forEach(function (c) {
+        if (c.length > 9) {
+          flush();
+          var parts = Math.ceil(c.length / 8), size = Math.ceil(c.length / parts);
+          for (var i = 0; i < c.length; i += size) out.push(c.slice(i, i + size));
+          return;
+        }
+        var endsSentence = /[.!?…]["»)]*$/.test(c[c.length - 1]);
+        if (buf.length + c.length <= 9) { buf = buf.concat(c); }
+        else { flush(); buf = c.slice(); }
+        if (buf.length >= 5 || (endsSentence && buf.length >= 3)) flush();
+      });
+      flush();
+      // слишком короткий хвост присоединяем к предыдущему фрагменту
+      for (var k = out.length - 1; k > 0; k--) if (out[k].length < 3 && out[k - 1].length + out[k].length <= 10) { out[k - 1] = out[k - 1].concat(out[k]); out.splice(k, 1); }
+      return out;
+    }
+    function currentText() {
+      if (settings.story === 'custom') return (customText || '').trim();
+      return TEXTS[settings.story] || TEXTS.short;
+    }
+    function build() {
+      var text = currentText();
+      view.textContent = '';
+      chunks = chunkText(text).map(function (ws, ci) {
+        var span = document.createElement('span'); span.className = 'chunk';
+        var w = ws.map(function (t) { var s = document.createElement('span'); s.className = 'w'; s.textContent = t; span.appendChild(s); span.appendChild(document.createTextNode(' ')); return { el: s, text: t, n: Match.norm(t).join('') }; });
+        w = w.filter(function (x) { return x.n; });
+        view.appendChild(span);
+        var br = null;
+        if (ci < 9999) { br = document.createElement('span'); br.className = 'breath-mark'; br.textContent = '· вдох ·'; view.appendChild(br); }
+        return { el: span, words: w, br: br };
+      });
+      if (chunks.length && chunks[chunks.length - 1].br) { view.removeChild(chunks[chunks.length - 1].br); chunks[chunks.length - 1].br = null; }
+      if (!chunks.length) { view.textContent = settings.story === 'custom' ? 'Вставьте свой текст в поле ниже и нажмите «Использовать мой текст».' : ''; }
+      cur = 0; matched = 0; wordsRead = 0; readMs = 0;
+      renderState();
+    }
+    function totalWords() { return chunks.reduce(function (s, c) { return s + c.words.length; }, 0); }
+    function renderState() {
+      chunks.forEach(function (c, i) {
+        c.el.className = 'chunk' + (i < cur ? ' read' : i === cur && state !== 'idle' ? ' current' : i === cur ? ' upnext' : '');
+        c.words.forEach(function (w, j) { w.el.className = 'w' + (i < cur || (i === cur && j < matched) ? ' spoken' : i === cur && j === matched && state === 'listen' ? ' next' : ''); });
+        if (c.br) c.br.className = 'breath-mark' + (i < cur ? ' passed' : '');
+      });
+      var n = chunks.length, pct = n ? Math.round(Math.min(cur, n) / n * 100) : 0;
+      setText($('stChunk'), n ? Math.min(cur + 1, n) + ' из ' + n : '—');
+      $('stBar').style.width = pct + '%';
+      setText($('stPct'), pct + '%');
+      setText($('stWords'), wordsRead + ' / ' + totalWords());
+      var min = readMs / 60000;
+      setText($('stPace'), min > 0.05 && wordsRead ? Math.round(wordsRead / min) + ' сл/мин' : '—');
+    }
+    function scrollToCur() { var c = chunks[cur]; if (c && c.el.scrollIntoView) { try { c.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (x) { /* ignore */ } } }
+    function tickTime() { var now = performance.now(); if (lastTs && (state === 'listen' || state === 'auto')) readMs += now - lastTs; lastTs = now; }
+    function advance(counted) {
+      tickTime();
+      var c = chunks[cur]; if (!c) return;
+      if (counted) wordsRead += c.words.length - (counted === 'partial' ? 0 : 0);
+      cur++; matched = 0;
+      Speech.resetBase(); heardEl.textContent = '';
+      if (cur >= chunks.length) { finish(); return; }
+      var prevState = state;
+      state = 'inhale'; renderState();
+      var br = chunks[cur - 1].br; if (br) br.classList.add('inhale-now');
+      setCls(cueEl, 'cue inhale'); setText(cueEl, '· вдох ·');
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        if (br) br.classList.remove('inhale-now');
+        if (state !== 'inhale') return;
+        state = prevState === 'auto' ? 'auto' : 'listen'; lastTs = performance.now();
+        if (state === 'auto') autoT0 = performance.now();
+        setCls(cueEl, 'cue'); setText(cueEl, state === 'auto' ? 'Читайте фрагмент на одном выдохе (автотемп)' : 'Читайте фрагмент на одном выдохе');
+        renderState(); scrollToCur();
+      }, 700);
+    }
+    function finish() {
+      state = 'idle'; Speech.stop(); cancelAnimationFrame(raf); raf = 0;
+      startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
+      renderState();
+      var min = readMs / 60000;
+      setCls(cueEl, 'cue ok'); setText(cueEl, '✓ Рассказ прочитан!');
+      $('stResult').textContent = 'Прочитано слов: ' + wordsRead + ' за ' + fmtSec(readMs / 1000) + (min > 0.05 && wordsRead ? ', темп ' + Math.round(wordsRead / min) + ' слов/мин.' : '.') + ' Отлично — Вы дочитали до конца!';
+    }
+    var listener = {
+      onText: function (txt) {
+        if (state !== 'listen') return;
+        tickTime();
+        setText(heardEl, 'Распознано: ' + (txt.length > 90 ? '…' + txt.slice(-90) : txt));
+        var c = chunks[cur]; if (!c) return;
+        var r = Match.progress(c.words.map(function (w) { return w.n; }), Match.norm(txt));
+        if (r.p > matched) { matched = Math.min(r.p, c.words.length); renderState(); }
+        if (r.complete) { matched = c.words.length; renderState(); advance(true); }
+      },
+      onError: function (msg) { pause(); noteEl.hidden = false; noteEl.textContent = msg; },
+      onRestart: function () {}, onStop: function () {}
+    };
+    function syl(w) { var m = w.toLowerCase().match(/[аеёиоуыэюя]/g); return Math.max(1, m ? m.length : 1); }
+    function autoTick(ts) {
+      if (state !== 'auto' && state !== 'inhale') return;
+      if (state === 'auto') {
+        tickTime();
+        var c = chunks[cur], el = ts - autoT0, t = 0, i = 0;
+        for (var k = 0; k < c.words.length; k++) { t += syl(c.words[k].text) * 300; if (el > t) i = k + 1; }
+        if (i !== matched) { matched = i; renderState(); }
+        if (matched >= c.words.length) advance(true);
+      }
+      raf = requestAnimationFrame(autoTick);
+    }
+    function start() {
+      if (state !== 'idle') { pause(); return; }
+      if (!chunks.length) { build(); if (!chunks.length) return; }
+      if (cur >= chunks.length) build();
+      $('stResult').textContent = '';
+      var useSr = settings.speech === 'sr' && Speech.supported();
+      if (settings.speech === 'sr' && !Speech.supported()) { noteEl.hidden = false; noteEl.textContent = 'Браузер не поддерживает распознавание речи — включён автотемп. Также можно переходить кнопкой «Следующий фрагмент».'; }
+      startBtn.textContent = 'Стоп'; startBtn.classList.add('is-on');
+      lastTs = performance.now();
+      if (useSr) { state = 'listen'; Speech.start(listener); setCls(cueEl, 'cue'); setText(cueEl, 'Читайте фрагмент на одном выдохе'); }
+      else { state = 'auto'; autoT0 = performance.now(); raf = requestAnimationFrame(autoTick); setCls(cueEl, 'cue'); setText(cueEl, 'Читайте фрагмент на одном выдохе (автотемп)'); }
+      renderState(); scrollToCur();
+    }
+    function pause() {
+      if (state === 'idle') return;
+      tickTime(); clearTimeout(timer); cancelAnimationFrame(raf); raf = 0;
+      Speech.stop();
+      state = 'idle'; startBtn.textContent = 'Старт'; startBtn.classList.remove('is-on');
+      setCls(cueEl, 'cue'); setText(cueEl, 'Пауза. Нажмите «Старт», чтобы продолжить');
+      renderState();
+    }
+    startBtn.addEventListener('click', start);
+    $('storyRestart').addEventListener('click', function () { pause(); build(); setCls(cueEl, 'cue'); setText(cueEl, 'Нажмите «Старт»'); $('stResult').textContent = ''; });
+    $('storyNextChunk').addEventListener('click', function () { if (cur < chunks.length) { if (state === 'idle') { tickTime(); wordsRead += chunks[cur].words.length; cur++; matched = 0; if (cur >= chunks.length) finish(); else renderState(); } else advance(true); } });
+    $('storySkip').addEventListener('click', function () { if (cur < chunks.length) { if (state === 'idle') { cur++; matched = 0; if (cur >= chunks.length) finish(); else renderState(); } else advance(false); } });
+    bindSeg('storySeg', function () { return settings.story; }, function (v) {
+      pause(); settings.story = v; saveSettings();
+      $('customBox').hidden = v !== 'custom';
+      build(); setCls(cueEl, 'cue'); setText(cueEl, 'Нажмите «Старт»'); $('stResult').textContent = '';
+    });
+    $('storyUseCustom').addEventListener('click', function () {
+      var t = customEl.value.trim();
+      if (t.split(/\s+/).length < 3) { noteEl.hidden = false; noteEl.textContent = 'Вставьте текст хотя бы из нескольких слов.'; return; }
+      noteEl.hidden = true;
+      customText = t.slice(0, 20000); LS.set('rt.custom', customText); pause(); build();
+      setCls(cueEl, 'cue'); setText(cueEl, 'Текст разбит на ' + chunks.length + ' фрагментов. Нажмите «Старт»');
+    });
+    customEl.value = LS.get('rt.custom', '') || '';
+    $('customBox').hidden = settings.story !== 'custom';
+    build();
+    return { pause: pause, chunkText: chunkText, _state: function () { return { state: state, cur: cur, matched: matched, chunks: chunks.length, wordsRead: wordsRead }; } };
+  })();
+  window.__trainer = { Phrases: Phrases, Story: Story, Match: Match };
 
   /* ---------- главный цикл ---------- */
   engine.subscribe(function (m) {
     renderMic(m);
     if (tab === 'paint') Paint.frame(m);
     else if (tab === 'candle') Candle.frame(m);
-    else if (tab === 'phrases') Phrases.frame(m);
   });
 
+  engine.setGraceMs(0);
   Paint.init();
   Candle.init();
   setMode(settings.mode === 'manual' ? 'manual' : 'mic', true);

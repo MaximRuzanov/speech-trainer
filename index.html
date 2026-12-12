@@ -7,7 +7,7 @@
 <meta name="description" content="Тренажёр дыхания и плавной речи: красим забор плавным выдохом, диафрагмальное дыхание, свеча и одуванчик, фразы на выдохе. Звук обрабатывается только в вашем браузере.">
 <title>Тренажёр дыхания и плавной речи</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%233f8a8c'/%3E%3Cpath d='M14 40c8-10 14 10 22 0s10-6 14-2' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M14 26c8-10 14 10 22 0s10-6 14-2' fill='none' stroke='%23fff' stroke-opacity='.6' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=2">
+<link rel="stylesheet" href="styles.css?v=3">
 <script>try{var t=localStorage.getItem('rt.theme');if(t){document.documentElement.setAttribute('data-theme',t);}}catch(e){}</script>
 </head>
 <body>
@@ -33,14 +33,15 @@
     <button class="tab is-active" role="tab" id="tabbtn-paint" data-tab="paint" aria-selected="true" aria-controls="tab-paint" type="button"><span class="ti">🖌️</span><span>Красим забор</span></button>
     <button class="tab" role="tab" id="tabbtn-breath" data-tab="breath" aria-selected="false" aria-controls="tab-breath" type="button"><span class="ti">🫁</span><span>Диафрагма</span></button>
     <button class="tab" role="tab" id="tabbtn-candle" data-tab="candle" aria-selected="false" aria-controls="tab-candle" type="button"><span class="ti">🕯️</span><span>Свеча и одуванчик</span></button>
-    <button class="tab" role="tab" id="tabbtn-phrases" data-tab="phrases" aria-selected="false" aria-controls="tab-phrases" type="button"><span class="ti">💬</span><span>Фразы на выдохе</span></button>
+    <button class="tab" role="tab" id="tabbtn-phrases" data-tab="phrases" aria-selected="false" aria-controls="tab-phrases" type="button"><span class="ti">💬</span><span>Фразы</span></button>
+    <button class="tab" role="tab" id="tabbtn-story" data-tab="story" aria-selected="false" aria-controls="tab-story" type="button"><span class="ti">📖</span><span>Рассказ</span></button>
   </nav>
 
   <section id="micPanel" class="card mic" aria-label="Микрофон и чувствительность">
     <div class="row between wrap">
       <div class="seg" role="group" aria-label="Режим ввода">
         <button type="button" id="modeMic" class="seg-btn is-on" data-mode="mic" aria-pressed="true">Микрофон</button>
-        <button type="button" id="modeManual" class="seg-btn" data-mode="manual" aria-pressed="false">Без микрофона (удержание / автотемп)</button>
+        <button type="button" id="modeManual" class="seg-btn" data-mode="manual" aria-pressed="false">Без микрофона (удержание / таймер)</button>
       </div>
     </div>
 
@@ -174,6 +175,13 @@
       <div class="card">
         <div class="row between wrap gap">
           <div class="field">
+            <span class="lbl">Режим</span>
+            <div class="seg" role="group" aria-label="Режим" id="speechSeg">
+              <button type="button" class="seg-btn is-on" data-v="sr">Распознавание речи</button>
+              <button type="button" class="seg-btn" data-v="auto">Автотемп</button>
+            </div>
+          </div>
+          <div class="field">
             <span class="lbl">Длина фраз</span>
             <div class="seg" role="group" aria-label="Длина фраз" id="lenSeg">
               <button type="button" class="seg-btn is-on" data-v="short">Короткие</button>
@@ -181,7 +189,7 @@
               <button type="button" class="seg-btn" data-v="long">Длинные</button>
             </div>
           </div>
-          <div class="field">
+          <div class="field" id="paceField" hidden>
             <span class="lbl">Темп</span>
             <div class="seg" role="group" aria-label="Темп" id="paceSeg">
               <button type="button" class="seg-btn is-on" data-v="slow">Медленно</button>
@@ -190,34 +198,68 @@
             </div>
           </div>
         </div>
-
+        <p id="phNote" class="mic-msg" role="status" hidden></p>
         <div class="phrase-card">
-          <div id="phraseCue" class="cue" aria-live="polite">Нажмите «Старт»</div>
+          <div id="phraseCue" class="cue" aria-live="polite">Нажмите «Старт» и прочитайте фразу вслух</div>
           <div id="phraseText" class="phrase-text" aria-label="Фраза для чтения"></div>
+          <div id="phHeard" class="heard" aria-live="polite"></div>
         </div>
-
-        <div class="smooth-box">
-          <div class="row between"><span class="lbl">Ровность голоса</span><b id="phSmoothVal">—</b></div>
-          <div class="bar"><div class="bar-fill" id="phSmoothBar"></div></div>
-          <p class="hint" id="phSmoothHint">Включите микрофон, чтобы видеть ровность речи в реальном времени.</p>
-        </div>
-
+        <p class="hint">Сделайте спокойный вдох и прочитайте фразу на плавном выдохе. Слова подсвечиваются по мере того, как браузер распознаёт Вашу речь; когда фраза сказана — сразу появится следующая.</p>
         <div class="row gap wrap">
           <button type="button" id="phraseStart" class="btn primary">Старт</button>
           <button type="button" id="phraseNext" class="btn">Другая фраза</button>
+          <div class="stat inline"><div class="v" id="phDone">0</div><div class="k">фраз сказано</div></div>
         </div>
         <p id="phraseResult" class="result" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <!-- 5. Чтение рассказа на выдохе -->
+    <section id="tab-story" class="panel" role="tabpanel" aria-labelledby="tabbtn-story" hidden>
+      <div class="card">
+        <h2 class="h2">Чтение рассказа на выдохе</h2>
+        <div class="field">
+          <span class="lbl">Текст</span>
+          <div class="seg" role="group" aria-label="Текст" id="storySeg">
+            <button type="button" class="seg-btn is-on" data-v="short">Короткий</button>
+            <button type="button" class="seg-btn" data-v="medium">Средний</button>
+            <button type="button" class="seg-btn" data-v="long">Длинный</button>
+            <button type="button" class="seg-btn" data-v="custom">Свой текст</button>
+          </div>
+        </div>
+        <div id="customBox" class="custom-box" hidden>
+          <textarea id="storyCustom" rows="5" placeholder="Вставьте сюда свой текст на русском языке…" aria-label="Свой текст"></textarea>
+          <button type="button" id="storyUseCustom" class="btn">Использовать мой текст</button>
+        </div>
+        <p id="stNote" class="mic-msg" role="status" hidden></p>
+        <div id="storyCue" class="cue story-cue" aria-live="polite">Нажмите «Старт» и читайте вслух — по одному фрагменту на выдох</div>
+        <div id="storyView" class="story-view" aria-label="Текст рассказа"></div>
+        <div id="stHeard" class="heard"></div>
+        <div class="bar story-bar"><div class="bar-fill" id="stBar"></div></div>
+        <div class="stats">
+          <div class="stat"><div class="v" id="stChunk">—</div><div class="k">Фрагмент</div></div>
+          <div class="stat"><div class="v" id="stPct">0%</div><div class="k">Прочитано</div></div>
+          <div class="stat"><div class="v" id="stWords">0</div><div class="k">Слов</div></div>
+          <div class="stat"><div class="v" id="stPace">—</div><div class="k">Темп чтения</div></div>
+        </div>
+        <div class="row gap wrap">
+          <button type="button" id="storyStart" class="btn primary">Старт</button>
+          <button type="button" id="storyNextChunk" class="btn">Следующий фрагмент</button>
+          <button type="button" id="storySkip" class="btn">Пропустить</button>
+          <button type="button" id="storyRestart" class="btn">Заново</button>
+        </div>
+        <p id="stResult" class="result" role="status" aria-live="polite"></p>
       </div>
     </section>
   </main>
 
   <footer class="foot">
     <p>Это тренажёр для самостоятельной практики, он не заменяет занятия с логопедом или врачом. Если речь или дыхание вызывают у Вас трудности — обратитесь к специалисту.</p>
-    <p>🔒 Звук обрабатывается на 100% локально в Вашем браузере и никуда не отправляется и не записывается.</p>
+    <p>🔒 В дыхательных упражнениях звук обрабатывается на 100% локально в Вашем браузере и никуда не отправляется. Во вкладках «Фразы» и «Рассказ» речь распознаёт встроенный сервис браузера (Web Speech API): Chrome и Safari могут передавать звук на свои серверы распознавания. Сам тренажёр ничего не записывает и не хранит.</p>
   </footer>
 </div>
 
-<script src="audio-engine.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="audio-engine.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

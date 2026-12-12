@@ -7,7 +7,13 @@
   var DB_MIN = -65, DB_MAX = -10;           // шкала индикатора: -65 дБ .. -10 дБ → 0..100%
   var THR_DB_MIN = -62, THR_DB_MAX = -15;   // диапазон порога (чувствительность 100 → -62 дБ, 0 → -15 дБ)
   var HYST_DB = 3;                          // гистерезис: выключение на 3 дБ ниже порога
-  var GRACE_MS = 200;                       // «окно прощения» микро-пауз (180–250 мс)
+  var GRACE_MS = 200;                       // «окно прощения» по умолчанию; «Красим забор» ставит 0 (мгновенно)
+  // --- фильтр «только дыхание»: отсекаем клавиши, щелчки мыши, хлопки, стук по столу ---
+  var CREST_MAX = 5.2;                      // пик/RMS: у щелчков > 5, у шума выдоха ~3–4.5
+  var ONSET_MS = 140;                       // выдох должен непрерывно длиться ≥140 мс, щелчок — 20–50 мс
+  var ONSET_CV_MAX = 0.6;                   // разброс огибающей за окно начала (быстрая печать — большой)
+  var HF_MIN = 0.03, FLAT_MIN = 0.25, HF_FLAT_MIN = 0.01; // доля энергии > 1 кГц / спектральная плоскость (шум воздуха)
+  var JUMP_DB = 16;                         // резкий скачок за кадр → импульс
   var CAL_SKIP_MS = 400;                    // отбрасываем щелчок/стук нажатия в начале калибровки
   var SPIKE_DB = -9;                        // только экстремальный уровень / клиппинг
   var SPIKE_HOLD_MS = 400;
@@ -39,7 +45,9 @@
   function BreathEngine() {
     this.mode = 'mic';
     this.ctx = null; this.stream = null; this.source = null; this.analyser = null; this.sink = null;
-    this.fbuf = null; this.bbuf = null; this.useFloat = true;
+    this.fbuf = null; this.bbuf = null; this.useFloat = true; this.specF = null; this.specB = null;
+    this.graceMs = GRACE_MS; this.breathFilter = true;
+    this._onsetMs = 0; this._onsetLv = []; this._prevRawDb = -100; this._filteredUntil = 0; this._feat = { crest: 0, hf: 0, flat: 0, impulse: false };
     this.micOn = false;
     this.sensitivity = 60;
     this.thresholdDb = thrDbFromSensitivity(60);
@@ -73,7 +81,8 @@
     var ctx = this.ctx;
     this.source = ctx.createMediaStreamSource(this.stream);
     this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 2048;
+    this.analyser.fftSize = 1024;           // окно ~21 мс: щелчок быстро покидает окно
+    this.analyser.minDecibels = -120; this.analyser.maxDecibels = -20;
     this.analyser.smoothingTimeConstant = 0;
     this.source.connect(this.analyser);
     // «тихий» выход в destination: граф гарантированно обрабатывается (Safari/Chrome), звук в динамики не идёт
@@ -84,6 +93,9 @@
     this.useFloat = typeof this.analyser.getFloatTimeDomainData === 'function';
     this.fbuf = new Float32Array(this.analyser.fftSize);
     this.bbuf = new Uint8Array(this.analyser.fftSize);
+    this.useFloatSpec = typeof this.analyser.getFloatFrequencyData === 'function';
+    this.specF = new Float32Array(this.analyser.frequencyBinCount);
+    this.specB = new Uint8Array(this.analyser.frequencyBinCount);
   };
   BreathEngine.prototype._teardownGraph = function () {
     try { if (this.source) this.source.disconnect(); } catch (e) { /* ignore */ }
@@ -143,6 +155,8 @@
     this._resetSignal();
     this._ensureLoop();
   };
+  BreathEngine.prototype.setGraceMs = function (ms) { this.graceMs = clamp(+ms || 0, 0, 400); };
+  BreathEngine.prototype.setBreathFilter = function (v) { this.breathFilter = !!v; };
   BreathEngine.prototype.setManualHold = function (v) { this.manualHold = !!v; this._ensureLoop(); };
   BreathEngine.prototype.setSensitivity = function (s) {
     this.sensitivity = clamp(+s || 0, 0, 100);
@@ -177,6 +191,7 @@
   };
   BreathEngine.prototype._resetSignal = function () {
     this._above = false; this._active = false; this._lastAboveAt = -1e9; this._spikeUntil = 0; this._win.length = 0;
+    this._onsetMs = 0; this._onsetLv = [];
   };
 
   /* Возвращает { db, peak } или null, если сигнала нет. */
@@ -192,7 +207,26 @@
       var b = this.bbuf;
       for (i = 0; i < n; i++) { v = (b[i] - 128) / 128; sum += v * v; v = v < 0 ? -v : v; if (v > peak) peak = v; }
     }
-    return { rms: Math.sqrt(sum / n), peak: peak };
+    var rms = Math.sqrt(sum / n);
+    // спектр: доля энергии выше 1 кГц и спектральная плоскость (300 Гц – 8 кГц)
+    var hf = 0, flat = 0;
+    if (this.breathFilter && an.frequencyBinCount) {
+      var bins = an.frequencyBinCount, sr = (this.ctx && this.ctx.sampleRate) || 48000, hz = sr / 2 / bins;
+      var spec = this.specF, j, p;
+      if (this.useFloatSpec) an.getFloatFrequencyData(spec);
+      else { an.getByteFrequencyData(this.specB); for (j = 0; j < bins; j++) spec[j] = -120 + this.specB[j] / 255 * 100; }
+      var b100 = Math.max(1, Math.floor(100 / hz)), b1k = Math.floor(1000 / hz), b300 = Math.floor(300 / hz), b8k = Math.min(bins - 1, Math.floor(8000 / hz));
+      var tot = 0, hi = 0, lsum = 0, asum = 0, cnt = 0;
+      for (j = b100; j < bins; j++) {
+        var dbv = spec[j]; if (!isFinite(dbv)) dbv = -160;
+        p = Math.pow(10, dbv / 10);
+        tot += p; if (j >= b1k) hi += p;
+        if (j >= b300 && j <= b8k) { lsum += Math.log(p + 1e-20); asum += p; cnt++; }
+      }
+      hf = tot > 0 ? hi / tot : 0;
+      flat = cnt && asum > 0 ? Math.exp(lsum / cnt) / (asum / cnt) : 0;
+    }
+    return { rms: rms, peak: peak, crest: peak / (rms + 1e-6), hf: hf, flat: flat };
   };
 
   BreathEngine.prototype._frame = function () {
@@ -202,7 +236,7 @@
     this._last = now;
     if (dt > 0.25) dt = 1 / 60;
     var manual = this.mode === 'manual';
-    var rawDb = DB_MIN - 10, peak = 0, rawLevel = 0;
+    var rawDb = DB_MIN - 10, peak = 0, rawLevel = 0, feat = null;
 
     if (manual) {
       rawLevel = this.manualHold ? MANUAL_LEVEL : 0;
@@ -210,7 +244,7 @@
       if (this.ctx && this.ctx.state === 'suspended') this._resume();
       var r = this._readMic();
       if (r) {
-        rawDb = rmsToDb(r.rms); peak = r.peak; rawLevel = dbToLevel(rawDb);
+        rawDb = rmsToDb(r.rms); peak = r.peak; rawLevel = dbToLevel(rawDb); feat = r;
         // сторож: если браузер отдаёт абсолютный ноль >1.5 с — пересобираем граф один раз
         if (r.rms === 0) {
           if (!this._zeroSince) this._zeroSince = now;
@@ -222,7 +256,7 @@
       }
     }
     this._raw = rawLevel;
-    var tau = rawLevel > this._level ? 0.035 : 0.1;
+    var tau = rawLevel > this._level ? 0.03 : 0.025;   // сверхбыстрый спад: прервали выдох — уровень падает сразу
     this._level += (rawLevel - this._level) * (1 - Math.exp(-dt / tau));
     if (this._level < 0.0005) this._level = 0;
     this._db = DB_MIN + this._level * (DB_MAX - DB_MIN);
@@ -248,13 +282,41 @@
     var thrLevel = this.getThresholdLevel();
     var offLevel = manual ? thrLevel * 0.85 : dbToLevel(this.thresholdDb - HYST_DB);
     var interrupted = false;
-    this._above = calibrating ? false : this._level > (this._above ? offLevel : thrLevel);
+    var loud = calibrating ? false : this._level > (this._above || this._active ? offLevel : thrLevel);
+    var impulsive = false;
+    if (!manual && feat && this.breathFilter && loud) {
+      var jump = rawDb - this._prevRawDb > JUMP_DB;
+      var spectralOk = feat.hf >= HF_MIN || (feat.flat >= FLAT_MIN && feat.hf >= HF_FLAT_MIN);
+      impulsive = feat.crest > CREST_MAX || jump;
+      if (!this._active) {
+        // начало выдоха: нужна непрерывная «воздушная» полоса ≥ ONSET_MS без импульсов
+        if (!impulsive && spectralOk) { this._onsetMs += dt * 1000; this._onsetLv.push(this._level); if (this._onsetLv.length > 30) this._onsetLv.shift(); }
+        else { if (feat.crest > CREST_MAX) this._filteredUntil = now + 900; this._onsetMs = 0; this._onsetLv = []; }
+        var cvOk = true;
+        if (this._onsetLv.length > 3) {
+          var mm = 0, q; for (q = 0; q < this._onsetLv.length; q++) mm += this._onsetLv[q]; mm /= this._onsetLv.length;
+          var vv = 0; for (q = 0; q < this._onsetLv.length; q++) vv += (this._onsetLv[q] - mm) * (this._onsetLv[q] - mm);
+          cvOk = mm > 0 && Math.sqrt(vv / this._onsetLv.length) / mm < ONSET_CV_MAX;
+        }
+        loud = this._onsetMs >= ONSET_MS && cvOk;
+      } else {
+        // во время выдоха единичный «пик» не прерывает его; громкость и спектр — да
+        // мгновенно: сырой уровень кадра упал ниже порога выключения → выдох прерван в этом же кадре
+        loud = loud && rawLevel > offLevel && (spectralOk || !impulsive);
+      }
+    } else if (!loud) {
+      if (this._onsetMs > 0 && this._onsetMs < ONSET_MS && !this._active) this._filteredUntil = now + 900; // короткий всплеск — не выдох
+      this._onsetMs = 0; this._onsetLv = [];
+    }
+    this._prevRawDb = rawDb;
+    this._feat = feat ? { crest: feat.crest, hf: feat.hf, flat: feat.flat, impulse: impulsive } : this._feat;
+    this._above = loud;
     if (this._above) this._lastAboveAt = now;
 
     if (!manual && !calibrating && this.micOn && (rawDb > SPIKE_DB || peak > 0.99)) this._spikeUntil = now + SPIKE_HOLD_MS;
     var spike = now < this._spikeUntil;
 
-    var act = this._above || (this._active && (now - this._lastAboveAt) <= GRACE_MS);
+    var act = this._above || (this._active && (now - this._lastAboveAt) <= this.graceMs);
     if (act && !this._active) { this._startedAt = now; this._win.length = 0; }
     if (!act && this._active) {
       interrupted = true;
@@ -282,6 +344,8 @@
     var metrics = this._metrics(dt, now, interrupted);
     metrics.tooLoudSpike = spike;
     metrics.calibrating = calibrating;
+    metrics.transientFiltered = !act && now < this._filteredUntil;
+    metrics.features = this._feat;
     this._m = metrics;
     if (interrupted) for (var i = 0; i < this.interruptSubs.length; i++) { try { this.interruptSubs[i](this._lastDuration, metrics); } catch (e) { /* ignore */ } }
     var subs = this.subs.slice();
@@ -298,7 +362,7 @@
       threshold: thrLevel, thresholdDb: manual ? null : this.thresholdDb,
       // насколько сигнал выше порога: 0 у порога, 1 — сильный выдох (~+25 дБ)
       strength: this._active ? clamp((this._level - thrLevel) / (manual ? 0.5 : 25 / (DB_MAX - DB_MIN)), 0, 1) : 0,
-      aboveThreshold: this._above, active: this._active,
+      aboveThreshold: this._above, active: this._active, isBreath: this._active, transientFiltered: false, features: null,
       tooLoudSpike: false, calibrating: false,
       continuousDuration: this._active ? (now - this._startedAt) / 1000 : 0,
       smoothnessScore: Math.round(clamp(this._smooth, 0, 100)),
